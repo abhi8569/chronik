@@ -5,7 +5,9 @@ Personal AI note-taker for long recordings. Native Android (Kotlin + Jetpack Com
 ## What is implemented
 
 - Five-step onboarding (skip-able), default recipe selection, double-back guard.
-- Local recording through a foreground microphone service: AAC 64 kbps mono in M4A (widest speech-to-text compatibility), Ogg Opus fallback, pause/resume, earmarks, live waveform, notification controls. Legacy Ogg/Opus files are transcoded to M4A only if a transcription provider rejects the original format.
+- Local recording through a foreground microphone service: AAC 64 kbps mono in M4A (widest speech-to-text compatibility), Ogg Opus fallback, pause/resume, earmarks, live log-scale waveform at 20 fps, notification controls. Legacy Ogg/Opus files are transcoded to M4A only if a transcription provider rejects the original format.
+- Recording continues with the screen locked (foreground microphone service + partial wake lock). Recording can be minimized to a mini-bar while navigating the app, and the ongoing notification has Pause, Earmark and Stop actions.
+- Photos taken during recording appear as a timestamped thumbnail strip in the recording screen; tap any thumbnail for full-screen review before saving.
 - Record screen with studio-dark focus mode; automatic title `Recording - YYYY-MM-DD HH:mm`; rename/delete; optional content-based auto-title (3–8 words, hard-capped at 10, never overwrites a manual rename).
 - Home is a month calendar: dots mark days with recordings, Record stays available, search covers all recordings, and tapping a day opens that day's recording list (no back-dated add).
 - Daybook: per-day and per-week recaps and chat across all recordings in that scope, with recording/time citations. Speakers are local to each recording only; Daybook never merges identities across recordings. Manual recap always available; auto day/week recaps and auto-title have separate toggles.
@@ -39,6 +41,8 @@ export ANDROID_HOME="$HOME/Android/Sdk"
 ```
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`
+
+Release signing: create an ignored `keystore.properties` in the repo root with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`, then run `./gradlew :app:assembleRelease`.
 
 Tests:
 

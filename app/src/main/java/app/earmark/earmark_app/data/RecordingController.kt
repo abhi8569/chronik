@@ -35,6 +35,7 @@ class RecordingController(
     val state: StateFlow<RecordingUiState> = _state.asStateFlow()
 
     private val _photos = MutableStateFlow<List<PhotoAttachment>>(emptyList())
+    val photos: StateFlow<List<PhotoAttachment>> = _photos.asStateFlow()
 
     fun pendingPhotos(): List<PhotoAttachment> = _photos.value
 

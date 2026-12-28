@@ -1,5 +1,6 @@
 package app.earmark.earmark_app.ui.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -51,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,8 +107,10 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val today = remember { LocalDate.now() }
-    var month by remember { mutableStateOf(YearMonth.from(today)) }
-    var selectedDate by remember { mutableStateOf<LocalDate?>(null) }
+    var monthText by rememberSaveable { mutableStateOf(YearMonth.from(today).toString()) }
+    val month = remember(monthText) { YearMonth.parse(monthText) }
+    var selectedEpochDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    val selectedDate = selectedEpochDay?.let { LocalDate.ofEpochDay(it) }
     var query by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
     var scope by remember { mutableStateOf<DaybookScope?>(null) }
@@ -279,6 +283,14 @@ fun HomeScreen(
         generateRecap(sc.key, "week", sc.label, sc.context)
     }
 
+    BackHandler(enabled = selectedDate != null) {
+        selectedEpochDay = null
+    }
+    BackHandler(enabled = selectedDate == null && searchOpen) {
+        searchOpen = false
+        query = ""
+    }
+
     val sheetRecap: DaybookRecap? = scope?.let {
         if (it.kind == "week") weekRecaps[it.key] else dayRecaps[it.key]
     }
@@ -298,7 +310,7 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { selectedDate = null }) {
+                    IconButton(onClick = { selectedEpochDay = null }) {
                         Icon(Icons.Rounded.ArrowBack, contentDescription = "Back to calendar")
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -437,8 +449,8 @@ fun HomeScreen(
                     today = today,
                     selected = null,
                     datesWithRecordings = byDate.filterValues { it.isNotEmpty() }.keys,
-                    onMonthChange = { month = it },
-                    onSelect = { selectedDate = it }
+                    onMonthChange = { monthText = it.toString() },
+                    onSelect = { selectedEpochDay = it.toEpochDay() }
                 )
             }
             item {

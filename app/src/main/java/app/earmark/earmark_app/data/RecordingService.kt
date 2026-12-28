@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import app.earmark.earmark_app.EarmarkApp
@@ -29,11 +30,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.sqrt
+import kotlin.math.log10
 
 class RecordingService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var session: Session? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private var ticker: Job? = null
     private lateinit var controller: RecordingController
     private lateinit var library: LibraryRepository
@@ -122,6 +124,7 @@ class RecordingService : Service() {
                 return@launch
             }
 
+            acquireWakeLock()
             session = Session(
                 id = Ulid.new(),
                 folderName = folderName,
@@ -181,9 +184,25 @@ class RecordingService : Service() {
             while (isActive) {
                 val current = session ?: break
                 emitState(current)
-                delay(200)
+                delay(50)
             }
         }
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        runCatching {
+            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "earmark:recording").apply {
+                setReferenceCounted(false)
+                acquire(6 * 60 * 60 * 1000L)
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+        wakeLock = null
     }
 
     private fun emitState(current: Session) {
@@ -220,7 +239,18 @@ class RecordingService : Service() {
     private fun readAmplitude(current: Session): Float {
         return try {
             val raw = current.recorder.maxAmplitude.coerceIn(0, 32767)
-            sqrt(raw / 32767f).coerceIn(0f, 1f)
+            // Perceptual level: map roughly -50 dB..0 dB to 0..1 instead of using raw linear peak.
+            val db = 20f * log10((raw.coerceAtLeast(1) / 32767f))
+            val normalized = ((db + 50f) / 50f).coerceIn(0f, 1f)
+            // Fast attack, slower release so the bars feel responsive without jittering.
+            val previous = current.smoothedLevel
+            val next = if (normalized > previous) {
+                previous + (normalized - previous) * 0.65f
+            } else {
+                previous + (normalized - previous) * 0.22f
+            }
+            current.smoothedLevel = next
+            next
         } catch (_: Exception) {
             0f
         }
@@ -245,6 +275,7 @@ class RecordingService : Service() {
             }
             current.accumulatedMs += (now - current.resumeAt).coerceAtLeast(0)
             current.paused = true
+            current.smoothedLevel = 0f
         }
         emitState(current)
         notificationManager.notify(
@@ -391,6 +422,7 @@ class RecordingService : Service() {
     }
 
     private fun stopForegroundSafely() {
+        releaseWakeLock()
         runCatching {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         }
@@ -398,6 +430,7 @@ class RecordingService : Service() {
 
     override fun onDestroy() {
         ticker?.cancel()
+        releaseWakeLock()
         session?.let { current ->
             runCatching { current.recorder.stop() }
             runCatching { current.recorder.release() }
@@ -419,7 +452,8 @@ class RecordingService : Service() {
         var paused: Boolean = false,
         val amplitudes: MutableList<Float> = mutableListOf(),
         val earmarks: MutableList<Long> = mutableListOf(),
-        var lastNotificationSecond: Int = -1
+        var lastNotificationSecond: Int = -1,
+        var smoothedLevel: Float = 0f
     )
 
     companion object {

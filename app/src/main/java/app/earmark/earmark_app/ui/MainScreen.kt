@@ -72,7 +72,8 @@ fun MainScreen(
     onOpenRecording: (String) -> Unit,
     onAddProvider: () -> Unit,
     onEditProvider: (String) -> Unit,
-    onOpenNextcloud: () -> Unit
+    onOpenNextcloud: () -> Unit,
+    recordingActive: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -147,7 +148,7 @@ fun MainScreen(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            if (selectedTab == MainTab.Home.ordinal) {
+            if (selectedTab == MainTab.Home.ordinal && !recordingActive) {
                 ExtendedFloatingActionButton(
                     onClick = { startRecording() },
                     shape = RoundedCornerShape(28.dp),

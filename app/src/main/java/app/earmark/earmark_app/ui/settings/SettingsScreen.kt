@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,6 +44,7 @@ import app.earmark.earmark_app.BuildConfig
 import app.earmark.earmark_app.data.NextcloudConfig
 import app.earmark.earmark_app.data.ProviderConfig
 import app.earmark.earmark_app.ui.components.EarmarkCard
+import app.earmark.earmark_app.ui.components.EarmarkLogo
 import app.earmark.earmark_app.ui.components.ProviderBadge
 import app.earmark.earmark_app.ui.components.SectionLabel
 import app.earmark.earmark_app.ui.components.StatusPill
@@ -332,26 +334,21 @@ fun SettingsScreen(
         }
         item {
             EarmarkCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Icon(Icons.Rounded.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.width(14.dp))
-                    Column {
-                        Text("Earmark ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Personal AI note-taker for long recordings. Android only, API-based AI, no Earmark server and no analytics.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.size(6.dp))
-                        Text(
-                            "Export bundles use earmark.bundle/1 with open JSON, Markdown, SRT/VTT and the original audio.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                Column(modifier = Modifier.padding(16.dp)) {
+                    EarmarkLogo()
+                    Spacer(Modifier.height(10.dp))
+                    Text("Earmark ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Personal AI note-taker for long recordings. Android only, API-based AI, no Earmark server and no analytics.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        "Export bundles use earmark.bundle/1 with open JSON, Markdown, SRT/VTT and the original audio.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

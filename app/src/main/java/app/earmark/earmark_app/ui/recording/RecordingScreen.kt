@@ -8,23 +8,31 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -32,6 +40,7 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -41,22 +50,31 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.earmark.earmark_app.data.LibraryRepository
+import app.earmark.earmark_app.data.PhotoAttachment
 import app.earmark.earmark_app.data.RecordingController
 import app.earmark.earmark_app.data.RecordingUiState
 import app.earmark.earmark_app.ui.components.LiveWaveform
+import app.earmark.earmark_app.ui.components.PhotoImage
 import app.earmark.earmark_app.ui.components.ThinProgress
 import app.earmark.earmark_app.ui.theme.Ink
 import app.earmark.earmark_app.ui.theme.Tangerine
@@ -72,11 +90,15 @@ private val StudioCream = Color(0xFFF5EFE3)
 fun RecordingScreen(
     state: RecordingUiState.Active,
     controller: RecordingController,
+    library: LibraryRepository,
+    onMinimize: () -> Unit,
     onPhoto: () -> Unit = {}
 ) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val photos by controller.photos.collectAsStateWithLifecycle()
+    var viewingPhoto by remember { mutableStateOf<PhotoAttachment?>(null) }
 
     DisposableEffect(Unit) {
         val window = (view.context as? Activity)?.window
@@ -92,9 +114,7 @@ fun RecordingScreen(
     }
 
     BackHandler {
-        scope.launch {
-            snackbarHostState.showSnackbar("Recording in progress — tap Stop to finish first.")
-        }
+        onMinimize()
     }
 
     val pulse by rememberInfiniteTransition(label = "rec").animateFloat(
@@ -147,6 +167,14 @@ fun RecordingScreen(
                     style = MaterialTheme.typography.headlineSmall.copy(fontFamily = app.earmark.earmark_app.ui.theme.Newsreader),
                     color = StudioCream.copy(alpha = 0.7f)
                 )
+                Spacer(Modifier.width(4.dp))
+                IconButton(onClick = onMinimize) {
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Minimize recording",
+                        tint = StudioCream.copy(alpha = 0.8f)
+                    )
+                }
             }
 
             Spacer(Modifier.weight(0.55f))
@@ -221,6 +249,44 @@ fun RecordingScreen(
                 }
             }
             Spacer(Modifier.height(12.dp))
+            if (photos.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp)
+                ) {
+                    items(photos, key = { it.id }) { photo ->
+                        val file = library.photoFile(state.folderName, photo.fileName)
+                        Surface(
+                            onClick = { viewingPhoto = photo },
+                            shape = RoundedCornerShape(14.dp),
+                            color = StudioSurface,
+                            modifier = Modifier.width(92.dp).height(92.dp)
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                PhotoImage(
+                                    file = file,
+                                    contentDescription = "Captured photo at ${TimeFormat.timestamp(photo.offsetMs)}",
+                                    modifier = Modifier.fillMaxSize(),
+                                    maxDimension = 320,
+                                    contentScale = ContentScale.Crop
+                                )
+                                Text(
+                                    TimeFormat.timestamp(photo.offsetMs),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(6.dp)
+                                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             Text(
                 "Draft transcript is off while recording. Transcription runs after you stop.",
                 modifier = Modifier.fillMaxWidth(),
@@ -267,6 +333,46 @@ fun RecordingScreen(
                     content = StudioCream,
                     onClick = { controller.togglePause() }
                 )
+            }
+        }
+    }
+
+    viewingPhoto?.let { photo ->
+        Dialog(
+            onDismissRequest = { viewingPhoto = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable { viewingPhoto = null }
+            ) {
+                PhotoImage(
+                    file = library.photoFile(state.folderName, photo.fileName),
+                    contentDescription = "Captured photo at ${TimeFormat.timestamp(photo.offsetMs)}",
+                    modifier = Modifier.fillMaxSize().padding(12.dp),
+                    maxDimension = 1800,
+                    contentScale = ContentScale.Fit
+                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Photo at ${TimeFormat.timestamp(photo.offsetMs)}" +
+                            if (photo.duringPause) " · paused" else "",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White,
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
+                    IconButton(onClick = { viewingPhoto = null }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close photo", tint = Color.White)
+                    }
+                }
             }
         }
     }

@@ -2,6 +2,7 @@ package app.earmark.earmark_app.ui.detail
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -149,6 +150,8 @@ fun DetailScreen(
     val error by vm.error.collectAsStateWithLifecycle()
     val notice by vm.notice.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    BackHandler { onBack() }
 
     LaunchedEffect(error) {
         error?.let {
