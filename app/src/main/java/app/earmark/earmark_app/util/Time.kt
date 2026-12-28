@@ -33,6 +33,30 @@ object TimeFormat {
         }
     }
 
+    fun dateKey(epochMs: Long): String =
+        Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+
+    fun dateLabel(date: LocalDate, now: LocalDate = LocalDate.now()): String = when (date) {
+        now -> "Today"
+        now.minusDays(1) -> "Yesterday"
+        else -> date.format(DateTimeFormatter.ofPattern("EEEE, MMM d"))
+    }
+
+    fun monthTitle(month: java.time.YearMonth): String =
+        month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
+
+    fun weekLabel(date: LocalDate): String {
+        val start = date.minusDays((date.dayOfWeek.value - 1).toLong())
+        val end = start.plusDays(6)
+        val fmt = DateTimeFormatter.ofPattern("MMM d")
+        return "${start.format(fmt)} – ${end.format(fmt)}"
+    }
+
+    fun weekKey(date: LocalDate): String {
+        val start = date.minusDays((date.dayOfWeek.value - 1).toLong())
+        return start.toString()
+    }
+
     fun defaultRecordingTitle(epochMs: Long): String {
         val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
         return "Recording - " + Instant.ofEpochMilli(epochMs)

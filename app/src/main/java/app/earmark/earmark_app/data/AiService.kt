@@ -862,6 +862,85 @@ Never invent text.
         ).trim()
     }
 
+    /** Generate a short, content-based recording title (hard-capped at 10 words). */
+    suspend fun generateTitle(provider: ProviderConfig, recording: Recording): String? = withContext(Dispatchers.IO) {
+        val model = provider.chatModel?.takeIf { it.isNotBlank() } ?: return@withContext null
+        val transcript = recording.transcript.joinToString("\n") { it.text }.take(5000).trim()
+        if (transcript.isBlank()) return@withContext null
+        val prompt = """
+            Write a short title for this recording based on its content.
+            Rules: 3 to 8 words, absolute maximum 10 words. No quotes, no trailing punctuation, no emoji,
+            no "Recording", no clickbait. Use the main topic and/or the main activity. Plain text only.
+            Transcript:
+            $transcript
+        """.trimIndent()
+        val raw = runCatching {
+            chat(provider, model, "You create concise, factual recording titles.", prompt, temperature = 0.2)
+        }.getOrNull() ?: return@withContext null
+        sanitizeTitle(raw)
+    }
+
+    /** Recap a day or week from the supplied context (recordings or day recaps). */
+    suspend fun summarizeDaybook(
+        provider: ProviderConfig,
+        scopeLabel: String,
+        context: String
+    ): String = withContext(Dispatchers.IO) {
+        if (context.isBlank()) throw ApiException("There is nothing recorded to recap yet.")
+        val model = provider.chatModel?.takeIf { it.isNotBlank() }
+            ?: throw ApiException("No chat model is selected. Pick one in Settings → AI providers.")
+        val prompt = """
+            Create a concise, useful recap of $scopeLabel from the material below.
+            Use Markdown with these sections: a 2–3 sentence overview, "What happened", "Decisions", "Open loops", and "Worth revisiting".
+            Only include sections that have content. Be factual; do not invent anything.
+            Refer to a speaker only by their local label and the recording title/time (for example "Speaker 2 in 14:00 Bank setup").
+            Never merge speakers across recordings. Use citations like [14:00 · Recording title] for factual claims.
+            Material:
+            $context
+        """.trimIndent()
+        val out = chat(provider, model, L0_SYSTEM_RULES.trim(), prompt, temperature = 0.2, reasoningEffort = "low").trim()
+        if (out.isBlank()) throw ApiException("The provider returned an empty recap.")
+        out
+    }
+
+    /** Answer a question across a day or week using the supplied context. */
+    suspend fun askDaybook(
+        provider: ProviderConfig,
+        scopeLabel: String,
+        context: String,
+        question: String,
+        history: List<ChatMessage>
+    ): String = withContext(Dispatchers.IO) {
+        if (context.isBlank()) throw ApiException("There is nothing recorded to ask about yet.")
+        val model = provider.chatModel?.takeIf { it.isNotBlank() }
+            ?: throw ApiException("No chat model is selected. Pick one in Settings → AI providers.")
+        val recent = history.takeLast(12).joinToString("\n") { message ->
+            "${if (message.isUser) "User" else "Assistant"}: ${message.text.take(1500)}"
+        }
+        val prompt = buildString {
+            appendLine("Answer the question using ONLY the recordings for $scopeLabel below.")
+            appendLine("If the answer is not there, say so plainly. Cite factual claims with the recording title and time, like [14:00 · Bank setup].")
+            appendLine("Speakers are local to each recording; never assume Speaker 2 in one recording is the same person as Speaker 2 in another.")
+            appendLine()
+            if (recent.isNotBlank()) appendLine("Recent conversation:\n$recent\n")
+            appendLine("Question: $question")
+            appendLine()
+            appendLine("Recordings:")
+            append(context)
+        }
+        chat(provider, model, L0_SYSTEM_RULES.trim(), prompt, temperature = 0.2, reasoningEffort = "low").trim()
+            .ifBlank { throw ApiException("The provider returned an empty answer.") }
+    }
+
+    private fun sanitizeTitle(raw: String): String? {
+        var clean = raw.lineSequence().firstOrNull()?.trim().orEmpty()
+        clean = clean.trim('"', '\'', '`', '*', '#', '-', ':', ' ', '.', ',', ';').trim()
+        if (clean.isBlank()) return null
+        val words = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val capped = words.take(10).joinToString(" ")
+        return capped.takeIf { it.isNotBlank() }
+    }
+
     private fun chat(
         provider: ProviderConfig,
         model: String,

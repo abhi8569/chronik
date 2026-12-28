@@ -19,6 +19,15 @@ class PreferencesRepository(context: Context) {
     private val _recordingQuality = MutableStateFlow(prefs.getString("recording_quality", "standard") ?: "standard")
     val recordingQuality: StateFlow<String> = _recordingQuality.asStateFlow()
 
+    private val _autoTitle = MutableStateFlow(prefs.getBoolean("auto_title", false))
+    val autoTitle: StateFlow<Boolean> = _autoTitle.asStateFlow()
+
+    private val _autoDayRecap = MutableStateFlow(prefs.getBoolean("auto_day_recap", false))
+    val autoDayRecap: StateFlow<Boolean> = _autoDayRecap.asStateFlow()
+
+    private val _autoWeekRecap = MutableStateFlow(prefs.getBoolean("auto_week_recap", false))
+    val autoWeekRecap: StateFlow<Boolean> = _autoWeekRecap.asStateFlow()
+
     fun setOnboardingDone(done: Boolean) {
         prefs.edit().putBoolean("onboarding_done", done).apply()
         _onboardingDone.value = done
@@ -31,6 +40,21 @@ class PreferencesRepository(context: Context) {
     fun setAutoTranscribe(enabled: Boolean) {
         prefs.edit().putBoolean("auto_transcribe", enabled).apply()
         _autoTranscribe.value = enabled
+    }
+
+    fun setAutoTitle(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_title", enabled).apply()
+        _autoTitle.value = enabled
+    }
+
+    fun setAutoDayRecap(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_day_recap", enabled).apply()
+        _autoDayRecap.value = enabled
+    }
+
+    fun setAutoWeekRecap(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_week_recap", enabled).apply()
+        _autoWeekRecap.value = enabled
     }
 
     fun setThemeMode(mode: String) {

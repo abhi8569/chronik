@@ -56,9 +56,15 @@ fun SettingsScreen(
     nextcloud: NextcloudConfig,
     hasProviderKey: (String) -> Boolean,
     autoTranscribe: Boolean,
+    autoTitle: Boolean,
+    autoDayRecap: Boolean,
+    autoWeekRecap: Boolean,
     recordingQuality: String,
     themeMode: String,
     onAutoTranscribe: (Boolean) -> Unit,
+    onAutoTitle: (Boolean) -> Unit,
+    onAutoDayRecap: (Boolean) -> Unit,
+    onAutoWeekRecap: (Boolean) -> Unit,
     onRecordingQuality: (String) -> Unit,
     onThemeMode: (String) -> Unit,
     onThemeModeChanged: (String) -> Unit,
@@ -244,6 +250,31 @@ fun SettingsScreen(
         }
 
         item {
+            EarmarkCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    SettingsToggle(
+                        title = "Auto-title recordings",
+                        subtitle = "Rename new recordings from their content (maximum 10 words). Manual names are never overwritten.",
+                        checked = autoTitle,
+                        onCheckedChange = onAutoTitle
+                    )
+                    SettingsToggle(
+                        title = "Auto day recap",
+                        subtitle = "Generate a recap for completed days that have recordings. You can always recap manually.",
+                        checked = autoDayRecap,
+                        onCheckedChange = onAutoDayRecap
+                    )
+                    SettingsToggle(
+                        title = "Auto week recap",
+                        subtitle = "Generate one recap per week from your day recaps. You can always recap manually.",
+                        checked = autoWeekRecap,
+                        onCheckedChange = onAutoWeekRecap
+                    )
+                }
+            }
+        }
+
+        item {
             SectionLabel("Appearance", modifier = Modifier.padding(top = 14.dp))
         }
         item {
@@ -373,5 +404,29 @@ private fun ProviderCard(
             }
             Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+private fun SettingsToggle(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

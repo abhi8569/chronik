@@ -107,6 +107,19 @@ class DetailViewModel(
                         backedUpAt = null
                     )
                 }
+                if (container.preferences.autoTitle.value) {
+                    val latest = container.library.recordings.value.firstOrNull { it.id == current.id }
+                    val chatProvider = container.providers.firstUsableChat()
+                    if (latest != null && chatProvider != null && latest.titleSource != "manual") {
+                        val title = container.aiService.generateTitle(chatProvider, latest)
+                        if (!title.isNullOrBlank()) {
+                            container.library.update(current.id) { item ->
+                                if (item.titleSource == "manual") item
+                                else item.copy(title = title, titleSource = "auto", backedUpAt = null)
+                            }
+                        }
+                    }
+                }
                 _notice.value = buildString {
                     append("Transcript saved")
                     if (result.model.isNotBlank()) append(" · ${result.model}")
@@ -213,7 +226,7 @@ class DetailViewModel(
         val current = recording.value ?: return
         viewModelScope.launch {
             container.library.update(current.id) {
-                it.copy(title = trimmed, backedUpAt = null)
+                it.copy(title = trimmed, titleSource = "manual", backedUpAt = null)
             }
             _notice.value = "Recording renamed."
         }

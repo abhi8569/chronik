@@ -85,6 +85,9 @@ fun MainScreen(
     val providers by container.providers.providers.collectAsStateWithLifecycle()
     val nextcloud by container.nextcloud.config.collectAsStateWithLifecycle()
     val autoTranscribe by container.preferences.autoTranscribe.collectAsStateWithLifecycle()
+    val autoTitle by container.preferences.autoTitle.collectAsStateWithLifecycle()
+    val autoDayRecap by container.preferences.autoDayRecap.collectAsStateWithLifecycle()
+    val autoWeekRecap by container.preferences.autoWeekRecap.collectAsStateWithLifecycle()
     val recordingQuality by container.preferences.recordingQuality.collectAsStateWithLifecycle()
     val themeMode by container.preferences.themeMode.collectAsStateWithLifecycle()
 
@@ -194,6 +197,7 @@ fun MainScreen(
                 MainTab.Home -> app.earmark.earmark_app.ui.home.HomeScreen(
                     recordings = recordings,
                     nextcloud = nextcloud,
+                    container = container,
                     onOpenRecording = onOpenRecording,
                     onRecord = { startRecording() },
                     onAddProvider = onAddProvider,
@@ -250,9 +254,15 @@ fun MainScreen(
                     nextcloud = nextcloud,
                     hasProviderKey = { container.providers.hasApiKey(it) },
                     autoTranscribe = autoTranscribe,
+                    autoTitle = autoTitle,
+                    autoDayRecap = autoDayRecap,
+                    autoWeekRecap = autoWeekRecap,
                     recordingQuality = recordingQuality,
                     themeMode = themeMode,
                     onAutoTranscribe = { container.preferences.setAutoTranscribe(it) },
+                    onAutoTitle = { container.preferences.setAutoTitle(it) },
+                    onAutoDayRecap = { container.preferences.setAutoDayRecap(it) },
+                    onAutoWeekRecap = { container.preferences.setAutoWeekRecap(it) },
                     onRecordingQuality = { container.preferences.setRecordingQuality(it) },
                     onThemeMode = { container.preferences.setThemeMode(it) },
                     onThemeModeChanged = { mode ->

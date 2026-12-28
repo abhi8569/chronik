@@ -6,8 +6,9 @@ Personal AI note-taker for long recordings. Native Android (Kotlin + Jetpack Com
 
 - Five-step onboarding (skip-able), default recipe selection, double-back guard.
 - Local recording through a foreground microphone service: AAC 64 kbps mono in M4A (widest speech-to-text compatibility), Ogg Opus fallback, pause/resume, earmarks, live waveform, notification controls. Legacy Ogg/Opus files are transcoded to M4A only if a transcription provider rejects the original format.
-- Record screen with studio-dark focus mode; automatic title `Recording - YYYY-MM-DD HH:mm`; rename/delete.
-- Library with date groups, search, recipe/speaker/task metadata, progress states, and Nextcloud status.
+- Record screen with studio-dark focus mode; automatic title `Recording - YYYY-MM-DD HH:mm`; rename/delete; optional content-based auto-title (3–8 words, hard-capped at 10, never overwrites a manual rename).
+- Home is a month calendar: dots mark days with recordings, Record stays available, search covers all recordings, and tapping a day opens that day's recording list (no back-dated add).
+- Daybook: per-day and per-week recaps and chat across all recordings in that scope, with recording/time citations. Speakers are local to each recording only; Daybook never merges identities across recordings. Manual recap always available; auto day/week recaps and auto-title have separate toggles.
 - Media3 playback with seekable timeline and clickable `[mm:ss]` citations.
 - Provider manager: OpenAI, Groq, OpenRouter, DeepSeek, Anthropic, Gemini, and custom OpenAI-compatible/LAN endpoints.
 - API keys stored in Android Keystore (never in JSON, exports or logs).
@@ -25,7 +26,7 @@ Personal AI note-taker for long recordings. Native Android (Kotlin + Jetpack Com
 - Tasks tab with completion toggles; Recipes tab; Settings tab.
 - Export bundle (`earmark.bundle/1`): audio, transcript JSON/Markdown/SRT/VTT, speakers, timeline, tasks JSON/ICS, AI summary/recipe/provenance, offline `index.html`, and SHA-256 manifest.
 - Nextcloud: Login Flow v2 browser sign-in (works with SSO/2FA), manual app-password fallback, WebDAV folder upload for one or all recordings, **Restore from Nextcloud** (list remote bundles, restore one or all, incremental sync), connection test, folder setting, disconnect. Backup compares the bundle SHA-256 manifest with the remote manifest and uploads only changed files (in parallel); restore downloads only missing/changed files (in parallel) and can re-sync an existing recording.
-- Settings: recording quality (Low / Standard / High), auto-transcribe after saving a recording, and theme choice (System / White / Dark). The launch splash and system resources follow the selected theme; app icon and splash use the Earmark waveform mark (with monochrome themed-icon support).
+- Settings: recording quality (Low / Standard / High), auto-transcribe after saving a recording, auto-title, auto day recap, auto week recap, and theme choice (System / White / Dark). The launch splash and system resources follow the selected theme; app icon and splash use the Earmark waveform mark (with monochrome themed-icon support).
 
 ## Build
 

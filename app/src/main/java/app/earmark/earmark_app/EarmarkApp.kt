@@ -5,6 +5,7 @@ import android.app.UiModeManager
 import android.content.Context
 import android.os.Build
 import app.earmark.earmark_app.data.AiService
+import app.earmark.earmark_app.data.DaybookRepository
 import app.earmark.earmark_app.data.BundleExporter
 import app.earmark.earmark_app.data.LibraryRepository
 import app.earmark.earmark_app.data.NextcloudRepository
@@ -43,6 +44,7 @@ class AppContainer(context: android.content.Context) {
     val providers = ProviderRepository(context, secrets)
     val preferences = PreferencesRepository(context)
     val recipes = RecipeRepository(context)
+    val daybook = DaybookRepository(context)
     val recordingController = RecordingController(context, library)
     val aiService = AiService(context, providers, secrets)
     val exporter = BundleExporter(context, library)

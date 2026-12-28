@@ -92,10 +92,20 @@ data class ChatMessage(
     val isUser: Boolean get() = role == "user"
 }
 
+data class DaybookRecap(
+    val key: String = "",
+    val markdown: String = "",
+    val model: String = "",
+    val provider: String = "",
+    val createdAt: Long = 0L
+)
+
 data class Recording(
     val id: String = "",
     val folderName: String = "",
     val title: String = "",
+    /** auto, manual, or null for legacy recordings. */
+    val titleSource: String? = null,
     val createdAt: Long = 0L,
     val durationMs: Long = 0L,
     val audioFile: String = "",
