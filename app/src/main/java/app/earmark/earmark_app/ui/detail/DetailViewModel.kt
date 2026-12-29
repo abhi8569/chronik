@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -34,7 +35,13 @@ class DetailViewModel(
         )
 
     private val _busy = MutableStateFlow<String?>(null)
-    val busy: StateFlow<String?> = _busy.asStateFlow()
+    val busy: StateFlow<String?> = combine(_busy, container.transcriptions.active) { local, active ->
+        local ?: if (recordingId in active) "transcribe" else null
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = if (recordingId in container.transcriptions.active.value) "transcribe" else null
+    )
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
@@ -56,87 +63,29 @@ class DetailViewModel(
     }
 
     init {
+        viewModelScope.launch {
+            container.transcriptions.events.collect { event ->
+                if (event.recordingId == recordingId) {
+                    if (event.isError) _error.value = event.message else _notice.value = event.message
+                }
+            }
+        }
         if (container.preferences.consumeAutoTranscribe(recordingId)) {
             transcribe()
         }
     }
 
     fun transcribe() {
-        if (_busy.value != null) return
         val current = recording.value ?: return
+        if (container.transcriptions.isRunning(current.id)) return
         val provider = container.providers.firstUsableTranscription()
         if (provider == null) {
             _error.value = "No speech-to-text provider is configured. Add one with a transcription model in Settings."
             return
         }
-        viewModelScope.launch {
-            _busy.value = "transcribe"
-            _error.value = null
-            _notice.value = null
-            container.library.update(current.id) {
-                it.copy(status = RecordingStatus.TRANSCRIBING, error = null)
-            }
-            try {
-                val audio = container.library.audioFile(current)
-                val result = container.aiService.transcribe(
-                    provider = provider,
-                    audioFile = audio,
-                    durationMs = current.durationMs,
-                    identifySpeakers = provider.speakerLabels
-                )
-                container.library.update(current.id) { latest ->
-                    val versions = latest.effectiveTranscriptVersions()
-                    val next = (versions.maxOfOrNull { it.version } ?: 0) + 1
-                    val version = TranscriptVersion(
-                        version = next,
-                        model = result.model,
-                        provider = provider.name,
-                        createdAt = System.currentTimeMillis(),
-                        segments = result.segments,
-                        speakerCount = result.speakerCount
-                    )
-                    latest.copy(
-                        transcript = result.segments,
-                        speakers = result.speakers + latest.speakers,
-                        transcriptVersion = next,
-                        transcriptModel = result.model,
-                        transcriptProvider = provider.name,
-                        transcriptVersions = versions + version,
-                        status = RecordingStatus.READY,
-                        error = null,
-                        backedUpAt = null
-                    )
-                }
-                if (container.preferences.autoTitle.value) {
-                    val latest = container.library.recordings.value.firstOrNull { it.id == current.id }
-                    val chatProvider = container.providers.firstUsableChat()
-                    if (latest != null && chatProvider != null && latest.titleSource != "manual") {
-                        val title = container.aiService.generateTitle(chatProvider, latest)
-                        if (!title.isNullOrBlank()) {
-                            container.library.update(current.id) { item ->
-                                if (item.titleSource == "manual") item
-                                else item.copy(title = title, titleSource = "auto", backedUpAt = null)
-                            }
-                        }
-                    }
-                }
-                _notice.value = buildString {
-                    append("Transcript saved")
-                    if (result.model.isNotBlank()) append(" · ${result.model}")
-                    if (result.speakerCount > 0) {
-                        append(" · ${result.speakerCount} speaker${if (result.speakerCount == 1) "" else "s"}")
-                    }
-                }
-            } catch (e: Exception) {
-                val message = e.message ?: "Transcription failed."
-                container.library.update(current.id) {
-                    it.copy(status = RecordingStatus.ERROR, error = message)
-                }
-                _error.value = message
-            } finally {
-                _busy.value = null
-            }
-        }
+        _error.value = null
+        _notice.value = null
+        container.transcriptions.start(current.id)
     }
 
     fun generate(recipeId: String) {

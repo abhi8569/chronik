@@ -14,6 +14,7 @@ import app.earmark.earmark_app.data.ProviderRepository
 import app.earmark.earmark_app.data.RecipeRepository
 import app.earmark.earmark_app.data.RecordingController
 import app.earmark.earmark_app.data.SecretStore
+import app.earmark.earmark_app.data.TranscriptionManager
 
 class EarmarkApp : Application() {
     lateinit var container: AppContainer
@@ -47,6 +48,7 @@ class AppContainer(context: android.content.Context) {
     val daybook = DaybookRepository(context)
     val recordingController = RecordingController(context, library)
     val aiService = AiService(context, providers, secrets)
+    val transcriptions = TranscriptionManager(library, providers, aiService, preferences)
     val exporter = BundleExporter(context, library)
     val nextcloud = NextcloudRepository(context, secrets, exporter, library)
 }

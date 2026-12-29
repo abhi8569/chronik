@@ -19,6 +19,8 @@ Personal AI note-taker for long recordings. Native Android (Kotlin + Jetpack Com
   - OpenAI-compatible `/audio/transcriptions`; `diarized_json` + `chunking_strategy=auto` for diarization models.
   - Gemini inline-audio transcription with speaker turns.
   - Chat-model speaker labeling when the transcription model does not diarize.
+  - Long recordings are automatically split into timestamped parts for transcription (5 min on OpenRouter, 10 min on Gemini, 15 min on other OpenAI-compatible providers) and stitched back together with original timestamps. This stays under OpenRouter's 60-second upstream processing timeout and provider upload limits.
+  - Transcription runs in an application-scoped manager, so a long upload continues if you leave the recording screen or use the rest of the app.
   - Transcript versions, speaker renaming, SRT/VTT generation.
 - Eight built-in recipes, generation versions, provenance, Markdown notes, action-item extraction.
 - Per-recording chat (`Chat` tab) grounded in the transcript, summaries and captured photos, with clickable timestamp citations.

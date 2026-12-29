@@ -75,6 +75,14 @@ class AiService(
 ) {
     private val gson = Gson()
     private val audioConverter = AudioConverter(context.applicationContext)
+    private val audioSplitter = AudioSplitter(context.applicationContext)
+    private val transcriptionClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .writeTimeout(10, TimeUnit.MINUTES)
+            .readTimeout(45, TimeUnit.MINUTES)
+            .callTimeout(60, TimeUnit.MINUTES)
+            .build()
+    }
 
     fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -180,6 +188,17 @@ class AiService(
             ?: throw ApiException(
                 "No transcription model is selected. Pick one in Settings → AI providers."
             )
+        val chunkMs = when {
+            provider.protocol == ProviderProtocol.GEMINI -> 10 * 60 * 1000L
+            provider.protocol == ProviderProtocol.OPENAI &&
+                normalizeBaseUrl(provider.protocol, provider.baseUrl).contains("openrouter.ai", ignoreCase = true) ->
+                5 * 60 * 1000L
+            provider.protocol == ProviderProtocol.OPENAI -> 15 * 60 * 1000L
+            else -> 0L
+        }
+        if (chunkMs > 0L && durationMs > chunkMs) {
+            return@withContext transcribeChunked(provider, model, audioFile, durationMs, identifySpeakers, chunkMs)
+        }
         try {
             transcribeWith(provider, model, audioFile, durationMs, identifySpeakers)
         } catch (error: ApiException) {
@@ -194,6 +213,55 @@ class AiService(
             } else {
                 throw error
             }
+        }
+    }
+
+    private suspend fun transcribeChunked(
+        provider: ProviderConfig,
+        model: String,
+        audioFile: File,
+        durationMs: Long,
+        identifySpeakers: Boolean,
+        chunkMs: Long
+    ): TranscriptResult {
+        val source = if (audioFile.extension.lowercase(Locale.US) in setOf("ogg", "opus")) {
+            audioConverter.toM4a(audioFile)
+        } else audioFile
+        val chunks = audioSplitter.split(source, durationMs, chunkMs)
+        try {
+            val mergedSegments = mutableListOf<TranscriptSegment>()
+            val mergedSpeakers = linkedMapOf<String, String>()
+            var usedDiarization = false
+            chunks.forEach { chunk ->
+                val part = transcribeWith(
+                    provider = provider,
+                    model = model,
+                    audioFile = chunk.file,
+                    durationMs = chunk.durationMs,
+                    identifySpeakers = identifySpeakers
+                )
+                mergedSegments += part.segments.map { segment ->
+                    segment.copy(
+                        startMs = (segment.startMs + chunk.offsetMs).coerceAtLeast(0L),
+                        endMs = (segment.endMs + chunk.offsetMs).coerceAtLeast(0L)
+                    )
+                }
+                part.speakers.forEach { (label, name) -> mergedSpeakers.putIfAbsent(label, name) }
+                usedDiarization = usedDiarization || part.usedDiarization
+            }
+            if (mergedSegments.isEmpty()) {
+                throw ApiException("The transcription provider returned no speech for this recording.")
+            }
+            val speakerCount = mergedSegments.mapNotNull { it.speaker?.takeIf(String::isNotBlank) }.distinct().size
+            return TranscriptResult(
+                segments = mergedSegments,
+                speakers = mergedSpeakers,
+                speakerCount = speakerCount,
+                usedDiarization = usedDiarization,
+                model = model
+            )
+        } finally {
+            audioSplitter.cleanup(chunks)
         }
     }
 
@@ -348,7 +416,7 @@ class AiService(
             .header("Authorization", "Bearer $key")
             .post(builder.build())
             .build()
-        val raw = execute(request, null)
+        val raw = execute(request, null, transcriptionClient)
         return JsonParser.parseString(raw).asJsonObject
     }
 
@@ -1501,8 +1569,12 @@ Never invent text.
         return key
     }
 
-    private fun execute(request: Request, provider: ProviderConfig?): String {
-        client.newCall(request).execute().use { response ->
+    private fun execute(
+        request: Request,
+        provider: ProviderConfig?,
+        callClient: OkHttpClient = client
+    ): String {
+        callClient.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw ApiException(friendlyError(response.code, body, provider), response.code)
