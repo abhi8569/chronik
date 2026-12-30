@@ -1,0 +1,57 @@
+# Android / Gradle
+.gradle/
+.kotlin/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Build outputs / binaries
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.so
+*.prof
+
+# Signing / release secrets
+*.jks
+*.keystore
+*.p12
+keystore.properties
+signing.properties
+release.properties
+
+# Local credentials / environment
+.env
+.env.*
+*.secret
+*.secrets
+secrets.json
+providers.json
+library.json
+app_state.json
+nextcloud.json
+recipes.json
+
+# Local test harness state
+mock-nextcloud-data/
+tools/__pycache__/
+*.pyc
+
+# Local verification artifacts and working notes
+STATE.md
+device-screens/
+screenshots/
+*.log
+*.hprof
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
