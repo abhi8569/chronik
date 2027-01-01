@@ -686,6 +686,26 @@ class NextcloudRepository(
         }
     }
 
+    /** Import an already-extracted bundle folder (used by the Google Drive backend). */
+    suspend fun importLocalBundle(
+        root: File,
+        folderName: String,
+        remoteLabel: String = "",
+        preferredId: String? = null
+    ): Recording = withContext(Dispatchers.IO) {
+        val imported = buildRecordingFromBundle(root, folderName, remoteLabel, emptyList())
+        val audioName = imported.audioFile.substringAfterLast('/')
+        val finalRecording = imported.copy(
+            id = preferredId ?: imported.id,
+            folderName = folderName,
+            audioFile = if (audioName.isNotBlank()) "recordings/$folderName/audio/$audioName" else "",
+            nextcloudPath = null,
+            backedUpAt = null
+        )
+        library.add(finalRecording)
+        finalRecording
+    }
+
     private suspend fun fetchDavSession(
         current: NextcloudConfig,
         password: String,

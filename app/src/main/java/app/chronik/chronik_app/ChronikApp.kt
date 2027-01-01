@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import app.chronik.chronik_app.data.AiService
 import app.chronik.chronik_app.data.DaybookRepository
+import app.chronik.chronik_app.data.GoogleDriveRepository
 import app.chronik.chronik_app.data.BundleExporter
 import app.chronik.chronik_app.data.LibraryRepository
 import app.chronik.chronik_app.data.NextcloudRepository
@@ -51,4 +52,5 @@ class AppContainer(context: android.content.Context) {
     val transcriptions = TranscriptionManager(library, providers, aiService, preferences)
     val exporter = BundleExporter(context, library)
     val nextcloud = NextcloudRepository(context, secrets, exporter, library, daybook)
+    val googleDrive = GoogleDriveRepository(context, exporter, library, daybook, nextcloud)
 }

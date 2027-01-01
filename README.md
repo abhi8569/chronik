@@ -30,6 +30,7 @@ Personal AI note-taker for long recordings. Native Android (Kotlin + Jetpack Com
 - Tasks tab with completion toggles; Recipes tab; Settings tab.
 - Export bundle (`chronik.bundle/2`): audio, transcript JSON/Markdown/SRT/VTT, speakers, timeline, tasks JSON/ICS, AI summary/recipe/provenance, offline `index.html`, and SHA-256 manifest.
 - Nextcloud: Login Flow v2 browser sign-in (works with SSO/2FA), manual app-password fallback, WebDAV folder upload for one or all recordings, **Restore from Nextcloud** (list remote bundles, restore one or all, incremental sync), connection test, folder setting, disconnect. Backup compares the bundle SHA-256 manifest with the remote manifest and uploads only changed files (in parallel); an unchanged recording transfers no files and reports “already up to date”. Multi-device safety: bundles carry an `updated_at` revision; backing up an older device copy is skipped with a warning instead of overwriting newer Nextcloud data, restoring an older bundle over a newer local copy is skipped with a warning, and replacing files on either side shows a warning dialog. Restore downloads only missing/changed files (in parallel) and can re-sync an existing recording. Day/week recaps and their chat threads are uploaded as `<folder>/daybook.json` by “Back up recordings & Daybook”; remote Daybook data is merged before upload so stale devices cannot erase newer recaps or chats; “Restore day/week recaps” merges them back by date (newer recaps win, chats combine without deleting local turns).
+- Google Drive: phone Google account picker via Google Sign-In with the `drive.file` scope; one-tap Connect in Settings → Google Drive backup. Backups live in a visible `Chronik` folder as one `.chronik.zip` bundle per recording plus `daybook.json`. Uses the same revision timestamps, unchanged-skip, newer-wins conflict checks, Daybook merge and overwrite warnings as Nextcloud. No OAuth client secret or refresh token is stored in the app; only the connected account email is kept locally.
 - Settings: recording quality (Low / Standard / High), auto-transcribe after saving a recording, auto-title, auto day recap, auto week recap, and theme choice (System / White / Dark). The launch splash and system resources follow the selected theme; app icon and splash use the Chronik C + waveform mark (dark and light variants, with monochrome themed-icon support).
 
 ## Build
@@ -88,6 +89,16 @@ Daybook recaps and chats are stored once at the backup root:
   dayRecaps / weekRecaps  keyed by date / week start
   dayChats  / weekChats   keyed by date / week start
 ```
+
+### Google Drive layout
+
+```
+Chronik/ (visible in My Drive)
+  <recording folderName>.chronik.zip
+  daybook.json
+```
+
+Each zip is a normal Chronik bundle (manifest, audio, transcript, notes, photos, etc.). Drive file `appProperties` store the folder name, title, `updatedAt` revision and SHA-256 so unchanged bundles are skipped without downloading them.
 
 Recording bundle manifests include `updated_at` (local content revision) plus `generated_at`; older bundles fall back to `generated_at`. Backup/restore compare these to avoid overwriting a newer copy.
 

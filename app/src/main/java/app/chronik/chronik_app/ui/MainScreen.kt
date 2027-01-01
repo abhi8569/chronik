@@ -73,6 +73,7 @@ fun MainScreen(
     onAddProvider: () -> Unit,
     onEditProvider: (String) -> Unit,
     onOpenNextcloud: () -> Unit,
+    onOpenGoogleDrive: () -> Unit,
     recordingActive: Boolean = false
 ) {
     val context = LocalContext.current
@@ -85,6 +86,7 @@ fun MainScreen(
     val recordings by container.library.recordings.collectAsStateWithLifecycle()
     val providers by container.providers.providers.collectAsStateWithLifecycle()
     val nextcloud by container.nextcloud.config.collectAsStateWithLifecycle()
+    val googleDrive by container.googleDrive.config.collectAsStateWithLifecycle()
     val autoTranscribe by container.preferences.autoTranscribe.collectAsStateWithLifecycle()
     val autoTitle by container.preferences.autoTitle.collectAsStateWithLifecycle()
     val autoDayRecap by container.preferences.autoDayRecap.collectAsStateWithLifecycle()
@@ -253,6 +255,7 @@ fun MainScreen(
                 MainTab.Settings -> app.chronik.chronik_app.ui.settings.SettingsScreen(
                     providers = providers,
                     nextcloud = nextcloud,
+                    googleDrive = googleDrive,
                     hasProviderKey = { container.providers.hasApiKey(it) },
                     autoTranscribe = autoTranscribe,
                     autoTitle = autoTitle,
@@ -272,6 +275,7 @@ fun MainScreen(
                     onAddProvider = onAddProvider,
                     onEditProvider = onEditProvider,
                     onOpenNextcloud = onOpenNextcloud,
+                    onOpenGoogleDrive = onOpenGoogleDrive,
                     modifier = Modifier.fillMaxSize()
                 )
                 }

@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.chronik.chronik_app.BuildConfig
+import app.chronik.chronik_app.data.GoogleDriveConfig
 import app.chronik.chronik_app.data.NextcloudConfig
 import app.chronik.chronik_app.data.ProviderConfig
 import app.chronik.chronik_app.ui.components.ChronikCard
@@ -57,6 +58,7 @@ import app.chronik.chronik_app.ui.theme.Tangerine
 fun SettingsScreen(
     providers: List<ProviderConfig>,
     nextcloud: NextcloudConfig,
+    googleDrive: GoogleDriveConfig,
     hasProviderKey: (String) -> Boolean,
     autoTranscribe: Boolean,
     autoTitle: Boolean,
@@ -74,6 +76,7 @@ fun SettingsScreen(
     onAddProvider: () -> Unit,
     onEditProvider: (String) -> Unit,
     onOpenNextcloud: () -> Unit,
+    onOpenGoogleDrive: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val openRouterProviders = remember(providers) {
@@ -182,6 +185,49 @@ fun SettingsScreen(
                         Text(
                             if (nextcloud.connected) "Folder: ${nextcloud.folder} · Back up all or single recordings"
                             else "Sign in with Nextcloud (SSO / app password) to back up every bundle",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        item {
+            ChronikCard(onClick = onOpenGoogleDrive, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .background(
+                                if (googleDrive.connected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (googleDrive.connected) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                            contentDescription = null,
+                            tint = if (googleDrive.connected) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (googleDrive.connected) "Google Drive · ${googleDrive.email}" else "Google Drive backup",
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            if (googleDrive.connected) "Folder: Chronik · Back up all or restore"
+                            else "Use your phone's Google account to back up bundles and Daybook",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

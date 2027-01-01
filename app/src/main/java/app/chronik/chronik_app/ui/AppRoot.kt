@@ -146,6 +146,7 @@ fun AppRoot() {
                 onAddProvider = { navController.navigate("provider/new") },
                 onEditProvider = { id -> navController.navigate("provider/$id") },
                 onOpenNextcloud = { navController.navigate("nextcloud") },
+                onOpenGoogleDrive = { navController.navigate("googledrive") },
                 recordingActive = activeRecording != null
             )
         }
@@ -183,6 +184,16 @@ fun AppRoot() {
             val config by container.nextcloud.config.collectAsStateWithLifecycle()
             val recordings by container.library.recordings.collectAsStateWithLifecycle()
             NextcloudScreen(
+                container = container,
+                config = config,
+                recordings = recordings,
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable("googledrive") {
+            val config by container.googleDrive.config.collectAsStateWithLifecycle()
+            val recordings by container.library.recordings.collectAsStateWithLifecycle()
+            app.chronik.chronik_app.ui.settings.GoogleDriveScreen(
                 container = container,
                 config = config,
                 recordings = recordings,
