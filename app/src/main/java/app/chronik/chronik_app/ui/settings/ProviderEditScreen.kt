@@ -1,7 +1,6 @@
 package app.chronik.chronik_app.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,7 +26,6 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,17 +50,15 @@ import androidx.compose.ui.unit.dp
 import app.chronik.chronik_app.AppContainer
 import app.chronik.chronik_app.data.ModelInfo
 import app.chronik.chronik_app.data.ProviderConfig
-import app.chronik.chronik_app.data.ProviderPreset
 import app.chronik.chronik_app.data.ProviderPresets
 import app.chronik.chronik_app.data.ProviderProtocol
-import app.chronik.chronik_app.data.classifyModels
 import app.chronik.chronik_app.data.newProviderId
-import app.chronik.chronik_app.data.normalizeBaseUrl
-import app.chronik.chronik_app.data.transcriptionAvailable
 import app.chronik.chronik_app.ui.components.ErrorBanner
 import app.chronik.chronik_app.ui.components.ModelPickerSheet
 import app.chronik.chronik_app.ui.components.SectionLabel
 import kotlinx.coroutines.launch
+
+private const val OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
 @Composable
 fun ProviderEditScreen(
@@ -71,19 +67,10 @@ fun ProviderEditScreen(
     onBack: () -> Unit,
     onSaved: () -> Unit
 ) {
+    val preset = remember { ProviderPresets.first() }
     val existing = remember(providerId) { container.providers.find(providerId) }
     val finalId = remember(providerId) { providerId ?: newProviderId() }
-    val initialPreset = remember(existing) {
-        ProviderPresets.firstOrNull { it.baseUrl == existing?.baseUrl }
-    }
-
-    var selectedPresetKey by remember { mutableStateOf(initialPreset?.key) }
-    var name by remember { mutableStateOf(existing?.name ?: "") }
-    var baseUrl by remember { mutableStateOf(existing?.baseUrl ?: "") }
-    var protocol by remember { mutableStateOf(existing?.protocol ?: ProviderProtocol.OPENAI) }
-    var transcriptionEnabled by remember {
-        mutableStateOf(existing?.transcriptionEnabled ?: true)
-    }
+    var transcriptionEnabled by remember { mutableStateOf(existing?.transcriptionEnabled ?: true) }
     var models by remember { mutableStateOf(existing?.models ?: emptyList()) }
     var chatModel by remember { mutableStateOf(existing?.chatModel) }
     var transcriptionModel by remember { mutableStateOf(existing?.transcriptionModel) }
@@ -101,27 +88,23 @@ fun ProviderEditScreen(
     var saved by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    fun applyPreset(preset: ProviderPreset) {
-        selectedPresetKey = preset.key
-        name = preset.name
-        baseUrl = preset.baseUrl
-        protocol = preset.protocol
-        transcriptionEnabled = preset.transcriptionEnabled
-        models = emptyList()
-        chatModel = null
-        transcriptionModel = null
-        fetchMessage = null
-        fetchError = null
-        error = null
-    }
+    fun openRouterConfig(): ProviderConfig = ProviderConfig(
+        id = finalId,
+        name = "OpenRouter",
+        protocol = ProviderProtocol.OPENAI,
+        baseUrl = OPENROUTER_BASE_URL,
+        chatModel = chatModel,
+        transcriptionModel = transcriptionModel,
+        transcriptionEnabled = transcriptionEnabled,
+        speakerLabels = speakerLabels,
+        models = models,
+        modelsFetchedAt = existing?.modelsFetchedAt,
+        modelsError = fetchError
+    )
 
     fun fetchModelsNow() {
-        if (baseUrl.isBlank()) {
-            fetchError = "Add a base URL first."
-            return
-        }
         if (apiKey.isBlank() && !hasExistingKey) {
-            fetchError = "Enter an API key to fetch models."
+            fetchError = "Paste your OpenRouter API key first."
             return
         }
         fetching = true
@@ -130,32 +113,18 @@ fun ProviderEditScreen(
         error = null
         scope.launch {
             try {
-                val temp = ProviderConfig(
-                    id = finalId,
-                    name = name.ifBlank { "Provider" },
-                    protocol = protocol,
-                    baseUrl = baseUrl,
-                    chatModel = chatModel,
-                    transcriptionModel = transcriptionModel,
-                    transcriptionEnabled = transcriptionEnabled,
-                    speakerLabels = speakerLabels
-                )
                 val result = container.aiService.fetchModels(
-                    provider = temp,
+                    provider = openRouterConfig(),
                     apiKeyOverride = apiKey.trim().ifBlank { null }
                 )
                 models = result.models
-                val hint = ProviderPresets.firstOrNull { it.key == selectedPresetKey }
                 if (chatModel.isNullOrBlank() || models.none { it.id == chatModel && it.chat }) {
-                    chatModel = chooseDefaultChat(models, hint?.chatHint)
+                    chatModel = chooseDefaultChat(models, preset.chatHint)
                 }
                 if (transcriptionEnabled &&
                     (transcriptionModel.isNullOrBlank() || models.none { it.id == transcriptionModel && it.transcription })
                 ) {
-                    transcriptionModel = chooseDefaultTranscription(
-                        models,
-                        hint?.transcriptionHint
-                    )
+                    transcriptionModel = chooseDefaultTranscription(models, preset.transcriptionHint)
                 }
                 fetchMessage = buildString {
                     append("${result.rawCount} models returned · ")
@@ -165,7 +134,7 @@ fun ProviderEditScreen(
                     result.note?.let { append("\n$it") }
                 }
             } catch (e: Exception) {
-                fetchError = e.message ?: "Could not fetch models from this provider."
+                fetchError = e.message ?: "Could not fetch models from OpenRouter."
             } finally {
                 fetching = false
             }
@@ -174,35 +143,18 @@ fun ProviderEditScreen(
 
     fun save() {
         error = null
-        val normalized = normalizeBaseUrl(protocol, baseUrl)
         when {
-            name.isBlank() -> {
-                error = "Give this provider a name."
-                return
-            }
-            normalized.isBlank() -> {
-                error = "Add the provider's base URL."
-                return
-            }
             apiKey.isBlank() && !hasExistingKey -> {
-                error = "Add an API key. It is stored in Android Keystore, not in the app's JSON."
+                error = "Add an OpenRouter API key. It is stored in Android Keystore, not in the app's JSON."
                 return
             }
             chatModel.isNullOrBlank() -> {
-                error = "Choose a chat model. Fetch models first, or enter a custom model ID."
+                error = "Fetch models first and choose a chat model."
                 return
             }
         }
-        val config = ProviderConfig(
-            id = finalId,
-            name = name.trim(),
-            protocol = protocol,
-            baseUrl = normalized,
-            chatModel = chatModel?.trim(),
+        val config = openRouterConfig().copy(
             transcriptionModel = if (transcriptionEnabled) transcriptionModel?.trim() else null,
-            transcriptionEnabled = transcriptionEnabled,
-            speakerLabels = speakerLabels,
-            models = models,
             modelsFetchedAt = if (models.isNotEmpty()) System.currentTimeMillis() else existing?.modelsFetchedAt,
             modelsError = fetchError
         )
@@ -230,7 +182,7 @@ fun ProviderEditScreen(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
             }
             Text(
-                if (existing == null) "Add AI provider" else "Edit AI provider",
+                "OpenRouter",
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.weight(1f)
             )
@@ -240,79 +192,34 @@ fun ProviderEditScreen(
             modifier = Modifier.padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (existing == null) {
-                SectionLabel("Start from a preset")
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ProviderPresets.forEach { preset ->
-                        FilterChip(
-                            selected = selectedPresetKey == preset.key,
-                            onClick = { applyPreset(preset) },
-                            label = { Text(preset.name) }
-                        )
-                    }
-                }
-                Text(
-                    text = ProviderPresets.firstOrNull { it.key == selectedPresetKey }?.blurb
-                        ?: "Choose a preset, or enter any OpenAI-compatible endpoint.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Display name") },
-                placeholder = { Text("e.g. OpenAI · work") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium
-            )
-
-            OutlinedTextField(
-                value = baseUrl,
-                onValueChange = { baseUrl = it },
-                label = { Text("Base URL") },
-                placeholder = { Text("https://api.openai.com/v1") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                supportingText = {
-                    Text("OpenAI-compatible endpoints use /chat/completions and /models.")
-                }
-            )
-
-            SectionLabel("Protocol")
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
-                ProviderProtocol.values().forEach { value ->
-                    FilterChip(
-                        selected = protocol == value,
-                        onClick = {
-                            protocol = value
-                            transcriptionEnabled = transcriptionAvailable(value, baseUrl)
-                        },
-                        label = { Text(value.label) }
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("One key for everything", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Chronik uses OpenRouter for chat, summaries, vision, and speech-to-text. Your key stays in Android Keystore and is never exported.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            SectionLabel("API key")
+            SectionLabel("OpenRouter API key")
             OutlinedTextField(
                 value = apiKey,
                 onValueChange = { apiKey = it },
                 label = {
                     Text(
                         if (hasExistingKey) "API key saved — leave blank to keep"
-                        else "API key (stored securely on device)"
+                        else "OpenRouter API key"
                     )
                 },
-                placeholder = { Text(if (hasExistingKey) "••••••••••••" else "Paste your provider API key") },
+                placeholder = { Text(if (hasExistingKey) "••••••••••••" else "sk-or-v1-…") },
                 singleLine = true,
                 visualTransformation = if (showKey) VisualTransformation.None
                 else PasswordVisualTransformation(),
@@ -327,7 +234,7 @@ fun ProviderEditScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
                 supportingText = {
-                    Text("Stored in Android Keystore. Never exported, logged or written to providers.json.")
+                    Text("Create a key at openrouter.ai/keys. Stored in Android Keystore; never logged or included in backups.")
                 }
             )
 
@@ -378,59 +285,44 @@ fun ProviderEditScreen(
             SectionLabel("Chat model")
             ModelField(
                 value = chatModel,
-                placeholder = "Choose a chat model",
+                placeholder = "Fetch models to choose a chat model",
                 onClick = { pickerTarget = "chat" }
             )
-            if (chatModel.isNullOrBlank()) {
-                Text(
-                    "Fetch models to auto-detect selectable models, or pick “Custom model ID…”.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
 
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
-                            Text("Transcription endpoint", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                when (protocol) {
-                                    ProviderProtocol.OPENAI -> "Use /audio/transcriptions on this endpoint"
-                                    ProviderProtocol.GEMINI -> "Gemini accepts audio directly"
-                                    ProviderProtocol.ANTHROPIC -> "Anthropic has no audio transcription endpoint"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = transcriptionEnabled,
-                            onCheckedChange = { transcriptionEnabled = it },
-                            enabled = protocol != ProviderProtocol.ANTHROPIC
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        Text("Transcription", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Use OpenRouter's speech-to-text catalogue for recording transcription.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Switch(
+                        checked = transcriptionEnabled,
+                        onCheckedChange = { transcriptionEnabled = it }
+                    )
                 }
             }
 
-            if (transcriptionEnabled && protocol != ProviderProtocol.ANTHROPIC) {
+            if (transcriptionEnabled) {
                 SectionLabel("Transcription model")
                 ModelField(
                     value = transcriptionModel,
                     placeholder = "Choose a transcription model",
-                    supporting = if (transcriptionModel.isNullOrBlank()) "None selected — transcription is disabled"
-                    else null,
+                    supporting = if (transcriptionModel.isNullOrBlank()) "None selected — transcription is disabled" else null,
                     onClick = { pickerTarget = "stt" }
                 )
-                if (models.none { it.transcription } && protocol == ProviderProtocol.OPENAI) {
+                if (models.isNotEmpty() && models.none { it.transcription }) {
                     Text(
-                        "This provider's model list has no transcription model. Add one below with “Custom model ID…”, or add a second provider for speech-to-text.",
+                        "No transcription models were returned. Check the OpenRouter catalogue or pick a custom model ID.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -460,14 +352,6 @@ fun ProviderEditScreen(
                 }
             }
 
-            if (protocol == ProviderProtocol.OPENAI) {
-                Text(
-                    "DeepSeek has no transcription endpoint. OpenRouter exposes a separate speech-to-text catalogue, which Chronik fetches with output_modalities=transcription.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
             error?.let { ErrorBanner(it) }
 
             Button(
@@ -478,7 +362,7 @@ fun ProviderEditScreen(
             ) {
                 Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(if (existing == null) "Save provider" else "Save changes")
+                Text(if (existing == null) "Save OpenRouter key" else "Save changes")
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -487,7 +371,7 @@ fun ProviderEditScreen(
     when (pickerTarget) {
         "chat" -> ModelPickerSheet(
             title = "Chat model",
-            subtitle = "Selectable from the models this provider's API returned.",
+            subtitle = "Selectable from the models OpenRouter returned.",
             models = models.filter { it.chat },
             selected = chatModel,
             allowNone = false,
@@ -500,7 +384,7 @@ fun ProviderEditScreen(
 
         "stt" -> ModelPickerSheet(
             title = "Transcription model",
-            subtitle = "Only models that can transcribe audio are shown.",
+            subtitle = "Only OpenRouter models that can transcribe audio are shown.",
             models = models.filter { it.transcription },
             selected = transcriptionModel,
             allowNone = true,
@@ -568,8 +452,8 @@ private fun chooseDefaultChat(models: List<ModelInfo>, hint: String?): String? {
         chats.firstOrNull { it.id.contains(hint, ignoreCase = true) }?.let { return it.id }
     }
     val preferred = listOf(
-        "gpt-4.1", "gpt-5", "gpt-4o", "claude-sonnet", "claude-3",
-        "gemini-2.5-flash", "gemini-2.5-pro", "deepseek-chat", "llama-3.3-70b"
+        "gpt-4.1", "gpt-5", "gpt-4o", "claude-sonnet", "gemini-2.5-flash",
+        "deepseek", "llama-3.3-70b"
     )
     preferred.forEach { needle ->
         chats.firstOrNull { it.id.contains(needle, ignoreCase = true) }?.let { return it.id }

@@ -61,14 +61,20 @@ class ProviderRepository(
     fun find(id: String?): ProviderConfig? =
         id?.let { wanted -> _providers.value.firstOrNull { it.id == wanted } }
 
+    private fun ProviderConfig.isOpenRouter(): Boolean =
+        baseUrl.contains("openrouter.ai", ignoreCase = true)
+
     fun firstUsableChat(): ProviderConfig? =
         _providers.value.firstOrNull {
-            !it.chatModel.isNullOrBlank() && hasApiKey(it.id)
+            it.isOpenRouter() &&
+                !it.chatModel.isNullOrBlank() &&
+                hasApiKey(it.id)
         }
 
     fun firstUsableTranscription(): ProviderConfig? =
         _providers.value.firstOrNull {
-            it.transcriptionEnabled &&
+            it.isOpenRouter() &&
+                it.transcriptionEnabled &&
                 !it.transcriptionModel.isNullOrBlank() &&
                 hasApiKey(it.id)
         }

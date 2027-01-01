@@ -71,14 +71,14 @@ private val pages = listOf(
         body = "Record long meetings, lectures and voice memos without a time limit. Every recording stays on this device as open files you can export any time."
     ),
     OnboardingPage(
-        eyebrow = "Your models",
-        title = "Your keys.\nYour providers.",
-        body = "Connect OpenAI, Anthropic, Gemini, Groq, OpenRouter or any compatible endpoint. API keys live in Android Keystore and are never included in exports."
+        eyebrow = "Powered by OpenRouter",
+        title = "One key.\nEvery model.",
+        body = "Connect your OpenRouter API key to use chat, summaries, vision and speech-to-text. The key lives in Android Keystore and is never included in exports."
     ),
     OnboardingPage(
         eyebrow = "Stay present",
         title = "One tap,\nthen listen.",
-        body = "Pause, mark the moment and lock your screen. When you stop, Chronik sends audio to your chosen provider to transcribe and label speakers."
+        body = "Pause, mark the moment and lock your screen. When you stop, Chronik sends audio to OpenRouter to transcribe and label speakers."
     ),
     OnboardingPage(
         eyebrow = "Make it yours",
@@ -264,7 +264,7 @@ private fun OnboardingHero(index: Int) {
             0 -> ChronikMark(modifier = Modifier.fillMaxSize())
 
             1 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("OpenAI", "Anthropic", "Gemini", "OpenRouter").forEachIndexed { i, name ->
+                listOf("OpenRouter").forEachIndexed { i, name ->
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,

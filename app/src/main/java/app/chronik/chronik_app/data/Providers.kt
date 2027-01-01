@@ -15,26 +15,6 @@ data class ProviderPreset(
 
 val ProviderPresets: List<ProviderPreset> = listOf(
     ProviderPreset(
-        key = "openai",
-        name = "OpenAI",
-        baseUrl = "https://api.openai.com/v1",
-        protocol = ProviderProtocol.OPENAI,
-        transcriptionEnabled = true,
-        chatHint = "gpt-4.1",
-        transcriptionHint = "gpt-4o-transcribe-diarize",
-        blurb = "Chat + Whisper / GPT transcription, including diarization models."
-    ),
-    ProviderPreset(
-        key = "groq",
-        name = "Groq",
-        baseUrl = "https://api.groq.com/openai/v1",
-        protocol = ProviderProtocol.OPENAI,
-        transcriptionEnabled = true,
-        chatHint = "llama-3.3-70b-versatile",
-        transcriptionHint = "whisper-large-v3",
-        blurb = "Fast open models, with Whisper-compatible transcription."
-    ),
-    ProviderPreset(
         key = "openrouter",
         name = "OpenRouter",
         baseUrl = "https://openrouter.ai/api/v1",
@@ -43,42 +23,6 @@ val ProviderPresets: List<ProviderPreset> = listOf(
         chatHint = "openai/gpt-4.1",
         transcriptionHint = "openai/whisper-large-v3-turbo",
         blurb = "One key for chat and speech-to-text. STT models are discovered from OpenRouter's transcription catalogue."
-    ),
-    ProviderPreset(
-        key = "deepseek",
-        name = "DeepSeek",
-        baseUrl = "https://api.deepseek.com/v1",
-        protocol = ProviderProtocol.OPENAI,
-        transcriptionEnabled = false,
-        chatHint = "deepseek-chat",
-        blurb = "Chat models. Transcription requires a second provider."
-    ),
-    ProviderPreset(
-        key = "anthropic",
-        name = "Anthropic",
-        baseUrl = "https://api.anthropic.com/v1",
-        protocol = ProviderProtocol.ANTHROPIC,
-        transcriptionEnabled = false,
-        chatHint = "claude-sonnet-4-5",
-        blurb = "Claude chat models. No audio transcription endpoint."
-    ),
-    ProviderPreset(
-        key = "gemini",
-        name = "Google Gemini",
-        baseUrl = "https://generativelanguage.googleapis.com/v1beta",
-        protocol = ProviderProtocol.GEMINI,
-        transcriptionEnabled = true,
-        chatHint = "gemini-2.5-flash",
-        transcriptionHint = "gemini-2.5-flash",
-        blurb = "Multimodal chat + audio transcription and speaker turns."
-    ),
-    ProviderPreset(
-        key = "custom",
-        name = "Custom / LAN",
-        baseUrl = "",
-        protocol = ProviderProtocol.OPENAI,
-        transcriptionEnabled = true,
-        blurb = "Any OpenAI-compatible endpoint, including Ollama or LM Studio."
     )
 )
 

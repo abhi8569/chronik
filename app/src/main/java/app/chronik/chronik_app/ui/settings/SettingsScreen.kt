@@ -35,6 +35,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -75,6 +76,9 @@ fun SettingsScreen(
     onOpenNextcloud: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val openRouterProviders = remember(providers) {
+        providers.filter { it.baseUrl.contains("openrouter.ai", ignoreCase = true) || it.name.equals("OpenRouter", ignoreCase = true) }
+    }
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 120.dp),
@@ -99,25 +103,27 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SectionLabel("AI providers", modifier = Modifier.weight(1f))
-                TextButton(onClick = onAddProvider) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Add")
+                SectionLabel("OpenRouter", modifier = Modifier.weight(1f))
+                if (openRouterProviders.isEmpty()) {
+                    TextButton(onClick = onAddProvider) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add")
+                    }
                 }
             }
         }
 
-        if (providers.isEmpty()) {
+        if (openRouterProviders.isEmpty()) {
             item {
                 ChronikCard(onClick = onAddProvider, modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("Add your first AI provider", style = MaterialTheme.typography.titleLarge)
+                        Text("Connect OpenRouter", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "Chronik is strictly API-based. Add an OpenAI-compatible, Anthropic or Gemini endpoint, then fetch models to pick chat and transcription models.",
+                            "Paste your OpenRouter API key, fetch models, and pick a chat model. Chronik uses OpenRouter for chat, summaries, vision, and speech-to-text.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -130,7 +136,7 @@ fun SettingsScreen(
                 }
             }
         } else {
-            items(providers, key = { it.id }) { provider ->
+            items(openRouterProviders, key = { it.id }) { provider ->
                 ProviderCard(
                     provider = provider,
                     hasKey = hasProviderKey(provider.id),
@@ -380,7 +386,7 @@ private fun ProviderCard(
                     if (hasKey) StatusPill(text = "Key saved")
                 }
                 Text(
-                    provider.protocol.label,
+                    "OpenRouter API",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.tertiary
                 )

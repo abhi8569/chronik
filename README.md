@@ -12,7 +12,7 @@ Personal AI note-taker for long recordings. Native Android (Kotlin + Jetpack Com
 - Home is a month calendar: dots mark days with recordings, Record stays available, search covers all recordings, and tapping a day opens that day's recording list (no back-dated add).
 - Daybook: per-day and per-week recaps and chat across all recordings in that scope, with recording/time citations. Speakers are local to each recording only; Daybook never merges identities across recordings. Manual recap always available; auto day/week recaps and auto-title have separate toggles.
 - Media3 playback with seekable timeline and clickable `[mm:ss]` citations.
-- Provider manager: OpenAI, Groq, OpenRouter, DeepSeek, Anthropic, Gemini, and custom OpenAI-compatible/LAN endpoints.
+- OpenRouter-only provider setup: one API key for chat, summaries, vision and speech-to-text; models are discovered from OpenRouter's chat and transcription catalogues and classified into selectable chat, transcription and diarization models.
 - API keys stored in Android Keystore (never in JSON, exports or logs).
 - Model discovery from each provider's `/models` API and classification into selectable chat, transcription and diarization models. Custom model IDs are supported when a provider list is incomplete or unavailable.
 - Transcription:
