@@ -143,4 +143,52 @@ private fun isObviouslyNonChat(lower: String): Boolean {
 }
 
 fun ProviderConfig.hasUsableChat(): Boolean =
-    !chatModel.isNullOrBlank() && transcriptionEnabled != false
+    !chatModel.isNullOrBlank()
+
+fun ProviderConfig.isOpenRouter(): Boolean =
+    baseUrl.contains("openrouter.ai", ignoreCase = true) ||
+        name.equals("OpenRouter", ignoreCase = true)
+
+fun ProviderConfig.isUsableFor(capability: String): Boolean = when (capability) {
+    "chat" -> !chatModel.isNullOrBlank()
+    "transcription" -> transcriptionEnabled && !transcriptionModel.isNullOrBlank()
+    else -> !chatModel.isNullOrBlank() || (transcriptionEnabled && !transcriptionModel.isNullOrBlank())
+}
+
+/**
+ * Accepts a base URL or a full OpenAI-style endpoint and returns the base URL
+ * AiService expects (for example .../v1). Known operation suffixes are trimmed.
+ */
+fun normalizeCustomEndpoint(raw: String, protocol: ProviderProtocol): String {
+    var value = raw.trim().trimEnd('/')
+    if (value.isBlank()) return ""
+    if (!value.startsWith("http://") && !value.startsWith("https://")) {
+        value = "https://$value"
+    }
+    val suffixes = listOf(
+        "/chat/completions",
+        "/completions",
+        "/responses",
+        "/audio/transcriptions",
+        "/audio/speech",
+        "/messages",
+        "/models"
+    )
+    val lower = value.lowercase()
+    if (protocol == ProviderProtocol.GEMINI) {
+        val modelsIndex = lower.indexOf("/models/")
+        if (modelsIndex > 0) {
+            value = value.substring(0, modelsIndex)
+        }
+    }
+    val matched = suffixes.firstOrNull { lower.endsWith(it) }
+    if (matched != null) {
+        value = value.dropLast(matched.length).trimEnd('/')
+    }
+    return normalizeBaseUrl(protocol, value)
+}
+
+fun providerNameForEndpoint(endpoint: String, protocol: ProviderProtocol): String {
+    val host = endpoint.substringAfter("://").substringBefore("/").ifBlank { "Custom endpoint" }
+    return host
+}

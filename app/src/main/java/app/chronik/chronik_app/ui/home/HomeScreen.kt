@@ -129,9 +129,10 @@ fun HomeScreen(
     val dayChats by container.daybook.dayChats.collectAsStateWithLifecycle()
     val weekChats by container.daybook.weekChats.collectAsStateWithLifecycle()
     val providers by container.providers.providers.collectAsStateWithLifecycle()
+    val providerSelection by container.providers.selection.collectAsStateWithLifecycle()
     val autoDayRecap by container.preferences.autoDayRecap.collectAsStateWithLifecycle()
     val autoWeekRecap by container.preferences.autoWeekRecap.collectAsStateWithLifecycle()
-    val chatProvider = remember(providers) { container.providers.firstUsableChat() }
+    val chatProvider = remember(providers, providerSelection) { container.providers.firstUsableChat() }
 
     val byDate = remember(recordings) {
         recordings.groupBy { recording ->

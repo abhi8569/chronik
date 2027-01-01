@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -57,6 +58,7 @@ import app.chronik.chronik_app.ui.recording.RecordingScreen
 import app.chronik.chronik_app.ui.settings.NextcloudScreen
 import app.chronik.chronik_app.ui.settings.ProviderEditScreen
 import app.chronik.chronik_app.util.TimeFormat
+import kotlinx.coroutines.launch
 
 @Composable
 fun AppRoot() {
@@ -89,6 +91,7 @@ fun AppRoot() {
     }
 
     val navController = rememberNavController()
+    val scope = rememberCoroutineScope()
     val activeRecording = recordingState as? RecordingUiState.Active
 
     LaunchedEffect(activeRecording != null) {
@@ -143,8 +146,15 @@ fun AppRoot() {
             MainScreen(
                 container = container,
                 onOpenRecording = { id -> navController.navigate("recording/$id") },
-                onAddProvider = { navController.navigate("provider/new") },
-                onEditProvider = { id -> navController.navigate("provider/$id") },
+                onAddProvider = { capability, backend ->
+                    navController.navigate("provider/$capability/new/$backend")
+                },
+                onEditProvider = { capability, id ->
+                    navController.navigate("provider/$capability/$id")
+                },
+                onActivateProvider = { capability, id ->
+                    scope.launch { container.providers.setActive(capability, id) }
+                },
                 onOpenNextcloud = { navController.navigate("nextcloud") },
                 onOpenGoogleDrive = { navController.navigate("googledrive") },
                 recordingActive = activeRecording != null
@@ -161,20 +171,32 @@ fun AppRoot() {
                 onBack = { navController.popBackStack() }
             )
         }
-        composable("provider/new") {
+        composable(
+            route = "provider/{capability}/new/{backend}",
+            arguments = listOf(
+                navArgument("capability") { type = NavType.StringType },
+                navArgument("backend") { type = NavType.StringType }
+            )
+        ) { entry ->
             ProviderEditScreen(
                 container = container,
+                capability = entry.arguments?.getString("capability") ?: "chat",
                 providerId = null,
+                initialBackend = entry.arguments?.getString("backend"),
                 onBack = { navController.popBackStack() },
                 onSaved = { navController.popBackStack() }
             )
         }
         composable(
-            route = "provider/{id}",
-            arguments = listOf(navArgument("id") { type = NavType.StringType })
+            route = "provider/{capability}/{id}",
+            arguments = listOf(
+                navArgument("capability") { type = NavType.StringType },
+                navArgument("id") { type = NavType.StringType }
+            )
         ) { entry ->
             ProviderEditScreen(
                 container = container,
+                capability = entry.arguments?.getString("capability") ?: "chat",
                 providerId = entry.arguments?.getString("id"),
                 onBack = { navController.popBackStack() },
                 onSaved = { navController.popBackStack() }

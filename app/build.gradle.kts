@@ -24,8 +24,8 @@ android {
         applicationId = "app.chronik.chronik_app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 9
-        versionName = "2.4.0"
+        versionCode = 10
+        versionName = "2.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

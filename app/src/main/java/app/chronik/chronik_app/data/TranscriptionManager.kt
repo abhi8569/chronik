@@ -74,7 +74,8 @@ class TranscriptionManager(
                 provider = provider,
                 audioFile = audio,
                 durationMs = current.durationMs,
-                identifySpeakers = provider.speakerLabels
+                identifySpeakers = provider.speakerLabels,
+                speakerChatProvider = providers.firstUsableChat()
             )
             library.update(recordingId) { latest ->
                 val versions = latest.effectiveTranscriptVersions()

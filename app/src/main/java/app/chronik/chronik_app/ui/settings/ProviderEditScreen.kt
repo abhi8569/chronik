@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,10 +55,14 @@ import app.chronik.chronik_app.data.ModelInfo
 import app.chronik.chronik_app.data.ProviderConfig
 import app.chronik.chronik_app.data.ProviderPresets
 import app.chronik.chronik_app.data.ProviderProtocol
+import app.chronik.chronik_app.data.isOpenRouter
 import app.chronik.chronik_app.data.newProviderId
+import app.chronik.chronik_app.data.normalizeCustomEndpoint
+import app.chronik.chronik_app.data.providerNameForEndpoint
 import app.chronik.chronik_app.ui.components.ErrorBanner
 import app.chronik.chronik_app.ui.components.ModelPickerSheet
 import app.chronik.chronik_app.ui.components.SectionLabel
+import app.chronik.chronik_app.ui.components.StatusPill
 import kotlinx.coroutines.launch
 
 private const val OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -63,14 +70,48 @@ private const val OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 @Composable
 fun ProviderEditScreen(
     container: AppContainer,
+    capability: String,
     providerId: String?,
+    initialBackend: String? = null,
     onBack: () -> Unit,
     onSaved: () -> Unit
 ) {
     val preset = remember { ProviderPresets.first() }
     val existing = remember(providerId) { container.providers.find(providerId) }
     val finalId = remember(providerId) { providerId ?: newProviderId() }
-    var transcriptionEnabled by remember { mutableStateOf(existing?.transcriptionEnabled ?: true) }
+    val isTranscription = capability == "transcription"
+    val existingIsOpenRouter = existing?.isOpenRouter() == true
+    var backend by remember {
+        mutableStateOf(
+            when {
+                existingIsOpenRouter -> "openrouter"
+                existing != null -> "custom"
+                initialBackend == "custom" -> "custom"
+                else -> "openrouter"
+            }
+        )
+    }
+    var protocol by remember {
+        mutableStateOf(
+            if (isTranscription && existing?.protocol == ProviderProtocol.ANTHROPIC) ProviderProtocol.OPENAI
+            else existing?.protocol ?: ProviderProtocol.OPENAI
+        )
+    }
+    var baseUrl by remember {
+        mutableStateOf(
+            when {
+                existingIsOpenRouter -> OPENROUTER_BASE_URL
+                existing != null -> existing.baseUrl
+                initialBackend == "custom" -> ""
+                else -> OPENROUTER_BASE_URL
+            }
+        )
+    }
+    var transcriptionEnabled by remember {
+        mutableStateOf(
+            if (isTranscription) true else existing?.transcriptionEnabled ?: false
+        )
+    }
     var models by remember { mutableStateOf(existing?.models ?: emptyList()) }
     var chatModel by remember { mutableStateOf(existing?.chatModel) }
     var transcriptionModel by remember { mutableStateOf(existing?.transcriptionModel) }
@@ -88,23 +129,65 @@ fun ProviderEditScreen(
     var saved by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    fun openRouterConfig(): ProviderConfig = ProviderConfig(
-        id = finalId,
-        name = "OpenRouter",
-        protocol = ProviderProtocol.OPENAI,
-        baseUrl = OPENROUTER_BASE_URL,
-        chatModel = chatModel,
-        transcriptionModel = transcriptionModel,
-        transcriptionEnabled = transcriptionEnabled,
-        speakerLabels = speakerLabels,
-        models = models,
-        modelsFetchedAt = existing?.modelsFetchedAt,
-        modelsError = fetchError
-    )
+    fun isOpenRouterBackend(): Boolean = backend == "openrouter"
+
+    fun normalizedEndpoint(): String =
+        if (isOpenRouterBackend()) OPENROUTER_BASE_URL
+        else normalizeCustomEndpoint(baseUrl, protocol)
+
+    fun endpointIsValid(): Boolean {
+        if (isOpenRouterBackend()) return true
+        val endpoint = normalizedEndpoint()
+        return (endpoint.startsWith("http://") || endpoint.startsWith("https://")) &&
+            endpoint.substringAfter("://").substringBefore("/").isNotBlank()
+    }
+
+    fun currentConfig(): ProviderConfig {
+        val openRouter = isOpenRouterBackend()
+        val endpoint = normalizedEndpoint()
+        return ProviderConfig(
+            id = finalId,
+            name = if (openRouter) "OpenRouter" else providerNameForEndpoint(endpoint, protocol),
+            protocol = if (openRouter) ProviderProtocol.OPENAI else protocol,
+            baseUrl = endpoint,
+            chatModel = chatModel?.trim(),
+            transcriptionModel = transcriptionModel?.trim(),
+            transcriptionEnabled = if (openRouter) true else isTranscription,
+            speakerLabels = speakerLabels,
+            models = models,
+            modelsFetchedAt = existing?.modelsFetchedAt,
+            modelsError = fetchError,
+            role = if (openRouter) "both" else capability
+        )
+    }
+
+    fun switchBackend(next: String) {
+        if (existing != null || backend == next) return
+        backend = next
+        protocol = ProviderProtocol.OPENAI
+        models = emptyList()
+        chatModel = null
+        transcriptionModel = null
+        fetchMessage = null
+        fetchError = null
+        error = null
+        if (next == "openrouter") {
+            baseUrl = OPENROUTER_BASE_URL
+            transcriptionEnabled = true
+        } else {
+            baseUrl = ""
+            transcriptionEnabled = isTranscription
+        }
+    }
 
     fun fetchModelsNow() {
         if (apiKey.isBlank() && !hasExistingKey) {
-            fetchError = "Paste your OpenRouter API key first."
+            fetchError = if (isOpenRouterBackend()) "Paste your OpenRouter API key first."
+            else "Enter the endpoint's API key first."
+            return
+        }
+        if (!endpointIsValid()) {
+            fetchError = "Enter a valid endpoint URL, for example https://api.example.com/v1."
             return
         }
         fetching = true
@@ -113,18 +196,32 @@ fun ProviderEditScreen(
         error = null
         scope.launch {
             try {
+                val openRouter = isOpenRouterBackend()
                 val result = container.aiService.fetchModels(
-                    provider = openRouterConfig(),
+                    provider = currentConfig().copy(
+                        modelsFetchedAt = null,
+                        modelsError = null
+                    ),
                     apiKeyOverride = apiKey.trim().ifBlank { null }
                 )
                 models = result.models
-                if (chatModel.isNullOrBlank() || models.none { it.id == chatModel && it.chat }) {
-                    chatModel = chooseDefaultChat(models, preset.chatHint)
-                }
-                if (transcriptionEnabled &&
-                    (transcriptionModel.isNullOrBlank() || models.none { it.id == transcriptionModel && it.transcription })
+                if (openRouter) {
+                    if (chatModel.isNullOrBlank() || models.none { it.id == chatModel && it.chat }) {
+                        chatModel = chooseDefaultChat(models, preset.chatHint)
+                    }
+                    if (transcriptionModel.isNullOrBlank() ||
+                        models.none { it.id == transcriptionModel && it.transcription }
+                    ) {
+                        transcriptionModel = chooseDefaultTranscription(models, preset.transcriptionHint)
+                    }
+                } else if (capability == "chat") {
+                    if (chatModel.isNullOrBlank() || models.none { it.id == chatModel && it.chat }) {
+                        chatModel = chooseDefaultChat(models, null)
+                    }
+                } else if (transcriptionModel.isNullOrBlank() ||
+                    models.none { it.id == transcriptionModel && it.transcription }
                 ) {
-                    transcriptionModel = chooseDefaultTranscription(models, preset.transcriptionHint)
+                    transcriptionModel = chooseDefaultTranscription(models, null)
                 }
                 fetchMessage = buildString {
                     append("${result.rawCount} models returned · ")
@@ -134,7 +231,8 @@ fun ProviderEditScreen(
                     result.note?.let { append("\n$it") }
                 }
             } catch (e: Exception) {
-                fetchError = e.message ?: "Could not fetch models from OpenRouter."
+                val target = if (isOpenRouterBackend()) "OpenRouter" else "the custom endpoint"
+                fetchError = e.message ?: "Could not fetch models from $target."
             } finally {
                 fetching = false
             }
@@ -143,27 +241,50 @@ fun ProviderEditScreen(
 
     fun save() {
         error = null
+        val openRouter = isOpenRouterBackend()
         when {
             apiKey.isBlank() && !hasExistingKey -> {
-                error = "Add an OpenRouter API key. It is stored in Android Keystore, not in the app's JSON."
+                error = if (openRouter) {
+                    "Add an OpenRouter API key. It is stored in Android Keystore, not in the app's JSON."
+                } else {
+                    "Add the endpoint's API key. It is stored in Android Keystore, not in the app's JSON."
+                }
                 return
             }
-            chatModel.isNullOrBlank() -> {
-                error = "Fetch models first and choose a chat model."
+            !openRouter && !endpointIsValid() -> {
+                error = "Enter a valid endpoint URL, for example https://api.example.com/v1."
+                return
+            }
+            capability == "chat" && chatModel.isNullOrBlank() -> {
+                error = "Fetch models first and choose a chat/vision model."
+                return
+            }
+            capability == "transcription" && transcriptionModel.isNullOrBlank() -> {
+                error = "Fetch models first and choose a transcription model."
                 return
             }
         }
-        val config = openRouterConfig().copy(
-            transcriptionModel = if (transcriptionEnabled) transcriptionModel?.trim() else null,
+        val config = currentConfig().copy(
+            chatModel = if (capability == "chat" || openRouter) chatModel?.trim() else existing?.chatModel,
+            transcriptionModel = when {
+                openRouter -> transcriptionModel?.trim()
+                capability == "transcription" -> transcriptionModel?.trim()
+                else -> existing?.transcriptionModel
+            },
+            speakerLabels = if (capability == "transcription" || openRouter) speakerLabels
+            else existing?.speakerLabels ?: true,
             modelsFetchedAt = if (models.isNotEmpty()) System.currentTimeMillis() else existing?.modelsFetchedAt,
             modelsError = fetchError
         )
         scope.launch {
             container.providers.upsert(config, apiKey.trim().ifBlank { null })
+            container.providers.setActive(capability, finalId)
             saved = true
             onSaved()
         }
     }
+
+    val openRouter = isOpenRouterBackend()
 
     Column(
         modifier = Modifier
@@ -182,7 +303,7 @@ fun ProviderEditScreen(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
             }
             Text(
-                "OpenRouter",
+                if (capability == "chat") "Chat & vision endpoint" else "Transcription endpoint",
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.weight(1f)
             )
@@ -192,34 +313,119 @@ fun ProviderEditScreen(
             modifier = Modifier.padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainerLow
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            SectionLabel("Provider")
+            if (existing == null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("One key for everything", style = MaterialTheme.typography.titleMedium)
+                    FilterChip(
+                        selected = backend == "openrouter",
+                        onClick = { switchBackend("openrouter") },
+                        label = { Text("OpenRouter") }
+                    )
+                    FilterChip(
+                        selected = backend == "custom",
+                        onClick = { switchBackend("custom") },
+                        label = { Text("Custom endpoint") }
+                    )
+                }
+            } else {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
                     Text(
-                        "Chronik uses OpenRouter for chat, summaries, vision, and speech-to-text. Your key stays in Android Keystore and is never exported.",
+                        if (openRouter) "OpenRouter" else "Custom endpoint · ${providerNameForEndpoint(existing.baseUrl, existing.protocol)}",
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            if (!openRouter) {
+                SectionLabel("Endpoint URL")
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    label = { Text("Endpoint") },
+                    placeholder = { Text("https://api.example.com/v1") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    supportingText = {
+                        Text(
+                            if (capability == "chat") {
+                                "Base URL or full path. /chat/completions is trimmed automatically."
+                            } else {
+                                "Base URL or full path. /audio/transcriptions is trimmed automatically."
+                            }
+                        )
+                    }
+                )
+
+                SectionLabel("Protocol")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val options = if (isTranscription) {
+                        listOf(ProviderProtocol.OPENAI, ProviderProtocol.GEMINI)
+                    } else {
+                        listOf(ProviderProtocol.OPENAI, ProviderProtocol.ANTHROPIC, ProviderProtocol.GEMINI)
+                    }
+                    options.forEach { option ->
+                        FilterChip(
+                            selected = protocol == option,
+                            onClick = {
+                                if (protocol != option) {
+                                    protocol = option
+                                    models = emptyList()
+                                    fetchMessage = null
+                                    fetchError = null
+                                }
+                            },
+                            label = { Text(option.label) }
+                        )
+                    }
+                }
+                if (isTranscription && protocol == ProviderProtocol.OPENAI) {
+                    Text(
+                        "Uses /audio/transcriptions on your endpoint, matching OpenAI-compatible servers such as LiteLLM, vLLM, Whisper servers and hosted gateways.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            SectionLabel("OpenRouter API key")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SectionLabel(
+                    if (openRouter) "OpenRouter API key" else "API key",
+                    modifier = Modifier.weight(1f)
+                )
+                if (hasExistingKey) StatusPill(text = "Key saved")
+            }
             OutlinedTextField(
                 value = apiKey,
                 onValueChange = { apiKey = it },
                 label = {
                     Text(
                         if (hasExistingKey) "API key saved — leave blank to keep"
-                        else "OpenRouter API key"
+                        else if (openRouter) "OpenRouter API key"
+                        else "API key"
                     )
                 },
-                placeholder = { Text(if (hasExistingKey) "••••••••••••" else "sk-or-v1-…") },
+                placeholder = {
+                    Text(
+                        if (hasExistingKey) "••••••••••••"
+                        else if (openRouter) "sk-or-v1-…" else "sk-…"
+                    )
+                },
                 singleLine = true,
                 visualTransformation = if (showKey) VisualTransformation.None
                 else PasswordVisualTransformation(),
@@ -234,7 +440,10 @@ fun ProviderEditScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
                 supportingText = {
-                    Text("Create a key at openrouter.ai/keys. Stored in Android Keystore; never logged or included in backups.")
+                    Text(
+                        if (openRouter) "Create a key at openrouter.ai/keys. Stored in Android Keystore; never logged or included in backups."
+                        else "Stored in Android Keystore; never logged or included in backups or exports."
+                    )
                 }
             )
 
@@ -282,73 +491,63 @@ fun ProviderEditScreen(
             }
             fetchError?.let { ErrorBanner(it) }
 
-            SectionLabel("Chat model")
-            ModelField(
-                value = chatModel,
-                placeholder = "Fetch models to choose a chat model",
-                onClick = { pickerTarget = "chat" }
-            )
-
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
-                        Text("Transcription", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Use OpenRouter's speech-to-text catalogue for recording transcription.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = transcriptionEnabled,
-                        onCheckedChange = { transcriptionEnabled = it }
-                    )
-                }
-            }
-
-            if (transcriptionEnabled) {
-                SectionLabel("Transcription model")
+            if (capability == "chat") {
+                SectionLabel("Chat & vision model")
                 ModelField(
-                    value = transcriptionModel,
-                    placeholder = "Choose a transcription model",
-                    supporting = if (transcriptionModel.isNullOrBlank()) "None selected — transcription is disabled" else null,
-                    onClick = { pickerTarget = "stt" }
+                    value = chatModel,
+                    placeholder = "Fetch models to choose a chat model",
+                    supporting = if (chatModel.isNullOrBlank()) "Required for chat, summaries, recipes and vision." else null,
+                    onClick = { pickerTarget = "chat" }
                 )
-                if (models.isNotEmpty() && models.none { it.transcription }) {
+                if (models.isNotEmpty() && models.none { it.chat }) {
                     Text(
-                        "No transcription models were returned. Check the OpenRouter catalogue or pick a custom model ID.",
+                        "No chat models were returned. Check the endpoint's /models response or pick a custom model ID.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
-
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            } else {
+                Text(
+                    if (openRouter) "Use OpenRouter's speech-to-text catalogue for recording transcription."
+                    else "Send recording audio to this endpoint for speech-to-text.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SectionLabel("Transcription model")
+                ModelField(
+                    value = transcriptionModel,
+                    placeholder = "Fetch models to choose a transcription model",
+                    supporting = if (transcriptionModel.isNullOrBlank()) "Required for recording transcription." else null,
+                    onClick = { pickerTarget = "stt" }
+                )
+                if (models.isNotEmpty() && models.none { it.transcription }) {
+                    Text(
+                        "No transcription models were returned. Check the endpoint or pick a custom model ID.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
-                        Text("Speaker identification", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Use provider diarization when available, otherwise ask the chat model to label speaker turns.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
+                            Text("Speaker identification", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Use provider diarization when available, otherwise ask the chat model to label speaker turns.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = speakerLabels,
+                            onCheckedChange = { speakerLabels = it }
                         )
                     }
-                    Switch(
-                        checked = speakerLabels,
-                        onCheckedChange = { speakerLabels = it }
-                    )
                 }
             }
 
@@ -362,7 +561,11 @@ fun ProviderEditScreen(
             ) {
                 Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(if (existing == null) "Save OpenRouter key" else "Save changes")
+                Text(
+                    if (existing == null) {
+                        if (capability == "chat") "Save chat & vision provider" else "Save transcription provider"
+                    } else "Save changes"
+                )
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -370,8 +573,9 @@ fun ProviderEditScreen(
 
     when (pickerTarget) {
         "chat" -> ModelPickerSheet(
-            title = "Chat model",
-            subtitle = "Selectable from the models OpenRouter returned.",
+            title = "Chat & vision model",
+            subtitle = if (openRouter) "Selectable from the chat models OpenRouter returned."
+            else "Models returned by your custom endpoint. You can also enter a custom model ID.",
             models = models.filter { it.chat },
             selected = chatModel,
             allowNone = false,
@@ -384,11 +588,11 @@ fun ProviderEditScreen(
 
         "stt" -> ModelPickerSheet(
             title = "Transcription model",
-            subtitle = "Only OpenRouter models that can transcribe audio are shown.",
+            subtitle = if (openRouter) "Transcription models from OpenRouter's speech-to-text catalogue."
+            else "Models returned by your custom endpoint. You can also enter a custom model ID.",
             models = models.filter { it.transcription },
             selected = transcriptionModel,
-            allowNone = true,
-            noneLabel = "None (transcription disabled)",
+            allowNone = false,
             onSelect = { transcriptionModel = it },
             onDismiss = { pickerTarget = null }
         )

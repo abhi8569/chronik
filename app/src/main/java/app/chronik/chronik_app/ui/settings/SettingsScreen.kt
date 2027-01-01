@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -35,7 +38,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,6 +51,9 @@ import app.chronik.chronik_app.BuildConfig
 import app.chronik.chronik_app.data.GoogleDriveConfig
 import app.chronik.chronik_app.data.NextcloudConfig
 import app.chronik.chronik_app.data.ProviderConfig
+import app.chronik.chronik_app.data.ProviderSelection
+import app.chronik.chronik_app.data.isOpenRouter
+import app.chronik.chronik_app.data.isUsableFor
 import app.chronik.chronik_app.ui.components.ChronikCard
 import app.chronik.chronik_app.ui.components.ChronikLogo
 import app.chronik.chronik_app.ui.components.ProviderBadge
@@ -57,6 +66,7 @@ import app.chronik.chronik_app.ui.theme.Tangerine
 @Composable
 fun SettingsScreen(
     providers: List<ProviderConfig>,
+    selection: ProviderSelection,
     nextcloud: NextcloudConfig,
     googleDrive: GoogleDriveConfig,
     hasProviderKey: (String) -> Boolean,
@@ -73,15 +83,21 @@ fun SettingsScreen(
     onRecordingQuality: (String) -> Unit,
     onThemeMode: (String) -> Unit,
     onThemeModeChanged: (String) -> Unit,
-    onAddProvider: () -> Unit,
-    onEditProvider: (String) -> Unit,
+    onAddProvider: (String, String) -> Unit,
+    onEditProvider: (String, String) -> Unit,
+    onActivateProvider: (String, String) -> Unit,
     onOpenNextcloud: () -> Unit,
     onOpenGoogleDrive: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val openRouterProviders = remember(providers) {
-        providers.filter { it.baseUrl.contains("openrouter.ai", ignoreCase = true) || it.name.equals("OpenRouter", ignoreCase = true) }
-    }
+    var chooserCapability by remember { mutableStateOf<String?>(null) }
+    val chatProviders = providers.filter { it.isUsableFor("chat") && hasProviderKey(it.id) }
+    val transcriptionProviders = providers.filter { it.isUsableFor("transcription") && hasProviderKey(it.id) }
+    val activeChat = chatProviders.firstOrNull { it.id == selection.chatProviderId }
+        ?: chatProviders.firstOrNull { it.isOpenRouter() }
+    val activeTranscription = transcriptionProviders.firstOrNull { it.id == selection.transcriptionProviderId }
+        ?: transcriptionProviders.firstOrNull { it.isOpenRouter() }
+
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 120.dp),
@@ -91,13 +107,8 @@ fun SettingsScreen(
             Text(
                 "Settings",
                 style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Text(
-                "One local profile. Your keys, your providers, your backup.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(bottom = 6.dp)
             )
         }
 
@@ -106,27 +117,23 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SectionLabel("OpenRouter", modifier = Modifier.weight(1f))
-                if (openRouterProviders.isEmpty()) {
-                    TextButton(onClick = onAddProvider) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Add")
-                    }
+                SectionLabel("Chat & vision", modifier = Modifier.weight(1f))
+                TextButton(onClick = { chooserCapability = "chat" }) {
+                    Text(if (activeChat == null) "Set up" else "Change")
                 }
             }
         }
 
-        if (openRouterProviders.isEmpty()) {
-            item {
-                ChronikCard(onClick = onAddProvider, modifier = Modifier.fillMaxWidth()) {
+        item {
+            if (activeChat == null) {
+                ChronikCard(onClick = { chooserCapability = "chat" }, modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("Connect OpenRouter", style = MaterialTheme.typography.titleLarge)
+                        Text("Add a chat & vision provider", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "Paste your OpenRouter API key, fetch models, and pick a chat model. Chronik uses OpenRouter for chat, summaries, vision, and speech-to-text.",
+                            "Use OpenRouter or enter a custom endpoint URL and API key, fetch models, and choose a model. Chronik uses it for chat, summaries, recipes and vision.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -137,14 +144,58 @@ fun SettingsScreen(
                         )
                     }
                 }
+            } else {
+                ChronikCard(
+                    onClick = { onEditProvider("chat", activeChat.id) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ActiveProviderRow(provider = activeChat, model = activeChat.chatModel.orEmpty())
+                }
             }
-        } else {
-            items(openRouterProviders, key = { it.id }) { provider ->
-                ProviderCard(
-                    provider = provider,
-                    hasKey = hasProviderKey(provider.id),
-                    onClick = { onEditProvider(provider.id) }
-                )
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SectionLabel("Transcription", modifier = Modifier.weight(1f))
+                TextButton(onClick = { chooserCapability = "transcription" }) {
+                    Text(if (activeTranscription == null) "Set up" else "Change")
+                }
+            }
+        }
+
+        item {
+            if (activeTranscription == null) {
+                ChronikCard(onClick = { chooserCapability = "transcription" }, modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("Add a transcription provider", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "Use OpenRouter or enter a custom endpoint URL and API key, fetch models, and choose a speech-to-text model.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "You can use a different endpoint and key for transcription.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                }
+            } else {
+                ChronikCard(
+                    onClick = { onEditProvider("transcription", activeTranscription.id) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ActiveProviderRow(
+                        provider = activeTranscription,
+                        model = activeTranscription.transcriptionModel.orEmpty()
+                    )
+                }
             }
         }
 
@@ -389,20 +440,193 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     ChronikLogo()
                     Spacer(Modifier.height(10.dp))
-                    Text("Chronik ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Personal AI note-taker for long recordings. Android only, API-based AI, no Chronik server and no analytics.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.size(6.dp))
-                    Text(
-                        "Export bundles use chronik.bundle/2 with open JSON, Markdown, SRT/VTT and the original audio.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium)
                 }
             }
+        }
+    }
+
+    chooserCapability?.let { capability ->
+        val customProviders = if (capability == "chat") {
+            chatProviders.filterNot { it.isOpenRouter() }
+        } else {
+            transcriptionProviders.filterNot { it.isOpenRouter() }
+        }
+        val openRouter = providers.firstOrNull { it.isOpenRouter() }
+        val openRouterUsable = openRouter != null &&
+            openRouter.isUsableFor(capability) &&
+            hasProviderKey(openRouter.id)
+        val activeId = if (capability == "chat") activeChat?.id else activeTranscription?.id
+        ProviderChooserDialog(
+            capability = capability,
+            providers = customProviders,
+            activeProviderId = activeId,
+            openRouter = openRouter,
+            openRouterUsable = openRouterUsable,
+            onSelectExisting = { id ->
+                onActivateProvider(capability, id)
+                chooserCapability = null
+            },
+            onOpenRouter = {
+                val existing = openRouter
+                when {
+                    existing == null -> onAddProvider(capability, "openrouter")
+                    openRouterUsable -> onActivateProvider(capability, existing.id)
+                    else -> onEditProvider(capability, existing.id)
+                }
+                chooserCapability = null
+            },
+            onAddCustom = {
+                onAddProvider(capability, "custom")
+                chooserCapability = null
+            },
+            onDismiss = { chooserCapability = null }
+        )
+    }
+}
+
+@Composable
+private fun ActiveProviderRow(
+    provider: ProviderConfig,
+    model: String
+) {
+    val endpoint = provider.baseUrl.removePrefix("https://").removePrefix("http://").trimEnd('/')
+    Row(
+        modifier = Modifier.padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ProviderBadge(provider.name)
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    provider.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                StatusPill(text = "Active")
+            }
+            Text(
+                if (provider.isOpenRouter()) "OpenRouter API" else endpoint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.tertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                model.ifBlank { "No model selected" },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ProviderChooserDialog(
+    capability: String,
+    providers: List<ProviderConfig>,
+    activeProviderId: String?,
+    openRouter: ProviderConfig?,
+    openRouterUsable: Boolean,
+    onSelectExisting: (String) -> Unit,
+    onOpenRouter: () -> Unit,
+    onAddCustom: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(if (capability == "chat") "Chat & vision provider" else "Transcription provider")
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                providers.forEach { provider ->
+                    val model = if (capability == "chat") provider.chatModel.orEmpty()
+                    else provider.transcriptionModel.orEmpty()
+                    ChooserRow(
+                        title = provider.name,
+                        subtitle = "${provider.baseUrl.removePrefix("https://").removePrefix("http://").trimEnd('/')} · $model",
+                        selected = provider.id == activeProviderId,
+                        onClick = { onSelectExisting(provider.id) }
+                    )
+                }
+                ChooserRow(
+                    title = "OpenRouter",
+                    subtitle = when {
+                        openRouter == null -> "Connect OpenRouter with your API key"
+                        openRouterUsable -> "Use OpenRouter for this capability"
+                        else -> "Update the OpenRouter models or API key"
+                    },
+                    selected = openRouterUsable && openRouter?.id == activeProviderId,
+                    onClick = onOpenRouter
+                )
+                ChooserRow(
+                    title = "Custom endpoint",
+                    subtitle = "Endpoint URL, API key, fetch models, choose a model",
+                    selected = false,
+                    onClick = onAddCustom,
+                    showAdd = true
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
+@Composable
+private fun ChooserRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    showAdd: Boolean = false
+) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showAdd) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (selected) StatusPill(text = "Active")
+                }
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

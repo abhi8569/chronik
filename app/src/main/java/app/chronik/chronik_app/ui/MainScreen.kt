@@ -70,8 +70,9 @@ private enum class MainTab(
 fun MainScreen(
     container: AppContainer,
     onOpenRecording: (String) -> Unit,
-    onAddProvider: () -> Unit,
-    onEditProvider: (String) -> Unit,
+    onAddProvider: (String, String) -> Unit,
+    onEditProvider: (String, String) -> Unit,
+    onActivateProvider: (String, String) -> Unit,
     onOpenNextcloud: () -> Unit,
     onOpenGoogleDrive: () -> Unit,
     recordingActive: Boolean = false
@@ -85,6 +86,7 @@ fun MainScreen(
 
     val recordings by container.library.recordings.collectAsStateWithLifecycle()
     val providers by container.providers.providers.collectAsStateWithLifecycle()
+    val providerSelection by container.providers.selection.collectAsStateWithLifecycle()
     val nextcloud by container.nextcloud.config.collectAsStateWithLifecycle()
     val googleDrive by container.googleDrive.config.collectAsStateWithLifecycle()
     val autoTranscribe by container.preferences.autoTranscribe.collectAsStateWithLifecycle()
@@ -203,7 +205,7 @@ fun MainScreen(
                     container = container,
                     onOpenRecording = onOpenRecording,
                     onRecord = { startRecording() },
-                    onAddProvider = onAddProvider,
+                    onAddProvider = { onAddProvider("chat", "openrouter") },
                     onOpenNextcloud = onOpenNextcloud,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -254,6 +256,7 @@ fun MainScreen(
 
                 MainTab.Settings -> app.chronik.chronik_app.ui.settings.SettingsScreen(
                     providers = providers,
+                    selection = providerSelection,
                     nextcloud = nextcloud,
                     googleDrive = googleDrive,
                     hasProviderKey = { container.providers.hasApiKey(it) },
@@ -274,6 +277,7 @@ fun MainScreen(
                     },
                     onAddProvider = onAddProvider,
                     onEditProvider = onEditProvider,
+                    onActivateProvider = onActivateProvider,
                     onOpenNextcloud = onOpenNextcloud,
                     onOpenGoogleDrive = onOpenGoogleDrive,
                     modifier = Modifier.fillMaxSize()

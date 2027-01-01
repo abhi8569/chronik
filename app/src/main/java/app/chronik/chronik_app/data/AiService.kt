@@ -98,6 +98,7 @@ class AiService(
         val key = apiKeyOverride?.takeIf { it.isNotBlank() } ?: keyOrThrow(provider)
         val base = normalizeBaseUrl(provider.protocol, provider.baseUrl)
         if (base.isBlank()) throw ApiException("Add the provider's base URL first.")
+        val isOpenRouter = base.contains("openrouter.ai", ignoreCase = true)
 
         val url = when (provider.protocol) {
             ProviderProtocol.GEMINI -> "$base/models?pageSize=1000"
@@ -114,7 +115,7 @@ class AiService(
         val extraTranscriptionIds = if (
             provider.protocol == ProviderProtocol.OPENAI &&
             provider.transcriptionEnabled &&
-            base.contains("openrouter.ai", ignoreCase = true)
+            isOpenRouter
         ) {
             val sttRequest = Request.Builder()
                 .url("$base/models?output_modalities=transcription")
@@ -126,37 +127,54 @@ class AiService(
             emptyList()
         }
         val allRawIds = (rawIds + extraTranscriptionIds).distinct()
-        val classified = if (extraTranscriptionIds.isNotEmpty()) {
-            val sttIds = extraTranscriptionIds.toSet()
-            val chatAndOther = classifyModels(
-                provider.protocol,
-                rawIds.filterNot { it in sttIds },
-                provider.transcriptionEnabled
-            ).filterNot { it.id in sttIds }
-            val sttModels = extraTranscriptionIds.map { id ->
+        val customRole = provider.role.takeIf { !isOpenRouter && it in setOf("chat", "transcription") }
+        val classified = when {
+            customRole == "transcription" -> rawIds.map { id ->
                 ModelInfo(
                     id = id,
                     transcription = true,
                     diarization = id.contains("diarize", ignoreCase = true),
-                    note = "Transcription"
+                    note = "Transcription (custom endpoint)"
                 )
             }
-            (chatAndOther + sttModels).sortedWith(
-                compareByDescending<ModelInfo> { it.chat }
-                    .thenByDescending { it.diarization }
-                    .thenByDescending { it.transcription }
-                    .thenBy { it.id.lowercase() }
-            )
-        } else {
-            classifyModels(provider.protocol, rawIds, provider.transcriptionEnabled)
+            customRole == "chat" -> rawIds.map { id ->
+                ModelInfo(id = id, chat = true, note = "Chat & vision (custom endpoint)")
+            }
+            extraTranscriptionIds.isNotEmpty() -> {
+                val sttIds = extraTranscriptionIds.toSet()
+                val chatAndOther = classifyModels(
+                    provider.protocol,
+                    rawIds.filterNot { it in sttIds },
+                    provider.transcriptionEnabled
+                ).filterNot { it.id in sttIds }
+                val sttModels = extraTranscriptionIds.map { id ->
+                    ModelInfo(
+                        id = id,
+                        transcription = true,
+                        diarization = id.contains("diarize", ignoreCase = true),
+                        note = "Transcription"
+                    )
+                }
+                (chatAndOther + sttModels).sortedWith(
+                    compareByDescending<ModelInfo> { it.chat }
+                        .thenByDescending { it.diarization }
+                        .thenByDescending { it.transcription }
+                        .thenBy { it.id.lowercase() }
+                )
+            }
+            else -> classifyModels(provider.protocol, rawIds, provider.transcriptionEnabled)
         }
         ModelDiscovery(
             models = classified,
             hiddenCount = (allRawIds.size - classified.size).coerceAtLeast(0),
             rawCount = allRawIds.size,
-            note = when (provider.protocol) {
-                ProviderProtocol.OPENAI -> if (provider.transcriptionEnabled) {
-                    if (base.contains("openrouter.ai", ignoreCase = true)) {
+            note = when {
+                customRole == "chat" ->
+                    "All ${rawIds.size} models returned by the custom endpoint are selectable for chat, summaries and vision."
+                customRole == "transcription" ->
+                    "All ${rawIds.size} models returned by the custom endpoint are selectable for transcription."
+                provider.protocol == ProviderProtocol.OPENAI -> if (provider.transcriptionEnabled) {
+                    if (isOpenRouter) {
                         "Chat models come from /models; speech-to-text models come from OpenRouter's output_modalities=transcription catalogue. Embedding, image, TTS and moderation models are hidden."
                     } else {
                         "Chat and file-transcription models are selectable. Embedding, image, TTS and moderation models are hidden."
@@ -164,8 +182,11 @@ class AiService(
                 } else {
                     "Transcription is disabled for this provider. Turn it on to discover speech-to-text models."
                 }
-                ProviderProtocol.ANTHROPIC -> "Anthropic models are chat-only here. Add a transcription-capable provider for speech-to-text."
-                ProviderProtocol.GEMINI -> "Gemini models accept text and audio in the same endpoint; they can be used for both chat and transcription."
+                provider.protocol == ProviderProtocol.ANTHROPIC ->
+                    "Anthropic models are chat-only here. Add a transcription-capable provider for speech-to-text."
+                provider.protocol == ProviderProtocol.GEMINI ->
+                    "Gemini models accept text and audio in the same endpoint; they can be used for both chat and transcription."
+                else -> ""
             }
         )
     }
@@ -179,14 +200,15 @@ class AiService(
         provider: ProviderConfig,
         audioFile: File,
         durationMs: Long,
-        identifySpeakers: Boolean
+        identifySpeakers: Boolean,
+        speakerChatProvider: ProviderConfig? = null
     ): TranscriptResult = withContext(Dispatchers.IO) {
         if (!audioFile.exists() || audioFile.length() < 32L) {
             throw ApiException("The recording audio file is missing or empty.")
         }
         val model = provider.transcriptionModel?.takeIf { it.isNotBlank() }
             ?: throw ApiException(
-                "No transcription model is selected. Pick one in Settings → AI providers."
+                "No transcription model is selected. Pick one in Settings → Transcription."
             )
         val chunkMs = when {
             provider.protocol == ProviderProtocol.GEMINI -> 10 * 60 * 1000L
@@ -197,16 +219,18 @@ class AiService(
             else -> 0L
         }
         if (chunkMs > 0L && durationMs > chunkMs) {
-            return@withContext transcribeChunked(provider, model, audioFile, durationMs, identifySpeakers, chunkMs)
+            return@withContext transcribeChunked(
+                provider, model, audioFile, durationMs, identifySpeakers, chunkMs, speakerChatProvider
+            )
         }
         try {
-            transcribeWith(provider, model, audioFile, durationMs, identifySpeakers)
+            transcribeWith(provider, model, audioFile, durationMs, identifySpeakers, speakerChatProvider)
         } catch (error: ApiException) {
             val extension = audioFile.extension.lowercase(java.util.Locale.US)
             if (extension in setOf("ogg", "opus") && error.statusCode in listOf(400, 415, 422)) {
                 val converted = runCatching { audioConverter.toM4a(audioFile) }.getOrNull()
                 if (converted != null && converted.length() > 32L) {
-                    transcribeWith(provider, model, converted, durationMs, identifySpeakers)
+                    transcribeWith(provider, model, converted, durationMs, identifySpeakers, speakerChatProvider)
                 } else {
                     throw error
                 }
@@ -222,7 +246,8 @@ class AiService(
         audioFile: File,
         durationMs: Long,
         identifySpeakers: Boolean,
-        chunkMs: Long
+        chunkMs: Long,
+        speakerChatProvider: ProviderConfig?
     ): TranscriptResult {
         val source = if (audioFile.extension.lowercase(Locale.US) in setOf("ogg", "opus")) {
             audioConverter.toM4a(audioFile)
@@ -238,7 +263,8 @@ class AiService(
                     model = model,
                     audioFile = chunk.file,
                     durationMs = chunk.durationMs,
-                    identifySpeakers = identifySpeakers
+                    identifySpeakers = identifySpeakers,
+                    speakerChatProvider = speakerChatProvider
                 )
                 mergedSegments += part.segments.map { segment ->
                     segment.copy(
@@ -270,7 +296,8 @@ class AiService(
         model: String,
         audioFile: File,
         durationMs: Long,
-        identifySpeakers: Boolean
+        identifySpeakers: Boolean,
+        speakerChatProvider: ProviderConfig?
     ): TranscriptResult = when (provider.protocol) {
         ProviderProtocol.ANTHROPIC -> throw ApiException(
             "Anthropic does not provide speech-to-text. Add an OpenAI-compatible or Gemini provider."
@@ -280,7 +307,8 @@ class AiService(
             model = model,
             audioFile = audioFile,
             durationMs = durationMs,
-            identifySpeakers = identifySpeakers
+            identifySpeakers = identifySpeakers,
+            speakerChatProvider = speakerChatProvider
         )
         ProviderProtocol.GEMINI -> transcribeGemini(
             provider = provider,
@@ -295,7 +323,8 @@ class AiService(
         model: String,
         audioFile: File,
         durationMs: Long,
-        identifySpeakers: Boolean
+        identifySpeakers: Boolean,
+        speakerChatProvider: ProviderConfig?
     ): TranscriptResult {
         val key = keyOrThrow(provider)
         val base = normalizeBaseUrl(provider.protocol, provider.baseUrl)
@@ -347,8 +376,12 @@ class AiService(
         var segments = rawSegments
         var usedDiarization = hasSpeakers
 
-        if (identifySpeakers && !hasSpeakers && !provider.chatModel.isNullOrBlank()) {
-            segments = labelSpeakersWithChat(provider, segments)
+        if (identifySpeakers && !hasSpeakers) {
+            val chatProvider = speakerChatProvider?.takeIf { !it.chatModel.isNullOrBlank() }
+                ?: provider.takeIf { !it.chatModel.isNullOrBlank() }
+            if (chatProvider != null) {
+                segments = labelSpeakersWithChat(chatProvider, segments)
+            }
         }
 
         val cleaned = cleanTranscriptSegments(segments)

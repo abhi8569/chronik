@@ -27,7 +27,9 @@ data class ProviderConfig(
     val speakerLabels: Boolean = true,
     val models: List<ModelInfo> = emptyList(),
     val modelsFetchedAt: Long? = null,
-    val modelsError: String? = null
+    val modelsError: String? = null,
+    /** "chat", "transcription", or "both"; custom endpoints are scoped to one capability. */
+    val role: String = "both"
 ) {
     val chatModels: List<ModelInfo> get() = models.filter { it.chat }
     val transcriptionModels: List<ModelInfo> get() = models.filter { it.transcription }
