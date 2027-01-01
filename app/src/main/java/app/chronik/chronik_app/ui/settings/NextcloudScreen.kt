@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -90,6 +91,7 @@ fun NextcloudScreen(
     var remoteRecordings by remember { mutableStateOf<List<RemoteRecording>>(emptyList()) }
     var restoring by remember { mutableStateOf(false) }
     var restoreFailures by remember { mutableStateOf<List<String>>(emptyList()) }
+    var warningMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(flow) {
         val active = flow ?: return@LaunchedEffect
@@ -176,24 +178,40 @@ fun NextcloudScreen(
                 return@launch
             }
             try {
-                val failed = container.nextcloud.backupAll(recordings) { done, total, title ->
+                val outcome = container.nextcloud.backupAll(recordings) { done, total, title ->
                     progressFraction = if (total == 0) 1f else done.toFloat() / total
                     progress = if (done >= total) "Finishing…" else "Backing up ${done + 1} of $total · $title"
                 }
-                failures = failed
-                if (failed.isEmpty()) {
-                    result = buildString {
-                        if (recordings.isNotEmpty()) {
-                            append("Backed up ${recordings.size} recording${if (recordings.size == 1) "" else "s"}")
+                failures = outcome.failures
+                if (outcome.warnings.isNotEmpty()) {
+                    warningMessage = outcome.warnings.joinToString("\n\n")
+                }
+                if (outcome.failures.isEmpty()) {
+                    val parts = mutableListOf<String>()
+                    if (outcome.recordingsUploaded > 0) {
+                        parts += "Backed up ${outcome.recordingsUploaded} recording${if (outcome.recordingsUploaded == 1) "" else "s"} (${outcome.filesUploaded} file${if (outcome.filesUploaded == 1) "" else "s"} uploaded)"
+                    }
+                    if (outcome.recordingsUpToDate > 0) {
+                        parts += "${outcome.recordingsUpToDate} already up to date"
+                    }
+                    if (outcome.recordingsSkippedRemoteNewer > 0) {
+                        parts += "${outcome.recordingsSkippedRemoteNewer} skipped because Nextcloud is newer"
+                    }
+                    if (hasDaybook) {
+                        parts += when {
+                            outcome.daybookUploaded -> "Daybook uploaded"
+                            outcome.daybookUpToDate -> "Daybook up to date"
+                            outcome.daybookSkipped -> "Daybook skipped"
+                            else -> "Daybook unchanged"
                         }
-                        if (hasDaybook) {
-                            if (isNotEmpty()) append(" and ")
-                            append("Daybook recaps")
-                        }
-                        append(" to ${config.folder}/.")
+                    }
+                    result = if (parts.isEmpty()) {
+                        "Nothing needed uploading."
+                    } else {
+                        parts.joinToString(" · ") + "."
                     }
                 } else {
-                    error = "Backup finished with ${failed.size} failure${if (failed.size == 1) "" else "s"}."
+                    error = "Backup finished with ${outcome.failures.size} failure${if (outcome.failures.size == 1) "" else "s"}."
                 }
             } catch (e: Exception) {
                 error = e.message ?: "Nextcloud backup failed."
@@ -260,6 +278,7 @@ fun NextcloudScreen(
         error = null
         result = null
         restoreFailures = emptyList()
+        warningMessage = null
         restoring = true
         progressFraction = 0f
         progress = "Preparing ${remote.title}…"
@@ -269,7 +288,14 @@ fun NextcloudScreen(
                     progress = label
                 }
                 progressFraction = 1f
-                result = "Restored “${restored.title}” to this device."
+                if (restored.warnings.isNotEmpty()) {
+                    warningMessage = restored.warnings.joinToString("\n\n")
+                }
+                result = if (restored.skipped) {
+                    "Restore skipped."
+                } else {
+                    "Restored “${restored.recording.title}” to this device."
+                }
                 remoteRecordings = runCatching { container.nextcloud.listRemoteRecordings() }
                     .getOrDefault(remoteRecordings)
             } catch (e: Exception) {
@@ -287,20 +313,30 @@ fun NextcloudScreen(
         error = null
         result = null
         restoreFailures = emptyList()
+        warningMessage = null
         restoring = true
         progressFraction = 0f
         progress = "Starting restore…"
         scope.launch {
             val failed = mutableListOf<String>()
+            val warnings = mutableListOf<String>()
             var restoredCount = 0
+            var skippedCount = 0
+            var replacedCount = 0
             pending.forEachIndexed { index, remote ->
                 progressFraction = if (pending.isEmpty()) 0f else index.toFloat() / pending.size
                 progress = "Restoring ${index + 1} of ${pending.size} · ${remote.title}"
                 try {
-                    container.nextcloud.restoreRemoteRecording(remote.folderName) { label ->
+                    val outcome = container.nextcloud.restoreRemoteRecording(remote.folderName) { label ->
                         progress = "${index + 1}/${pending.size} · $label"
                     }
-                    restoredCount++
+                    if (outcome.skipped) {
+                        skippedCount++
+                    } else {
+                        restoredCount++
+                        replacedCount += outcome.replacedLocalFiles.size
+                    }
+                    outcome.warnings.forEach { warnings += "${remote.title}: $it" }
                 } catch (e: Exception) {
                     failed += "${remote.title}: ${e.message ?: "Restore failed"}"
                 }
@@ -315,12 +351,21 @@ fun NextcloudScreen(
             restoreFailures = failed
             progressFraction = 1f
             val daybookText = daybookRestored?.takeIf { it.total > 0 }?.let { daybookSummary(it) }
+            if (warnings.isNotEmpty()) warningMessage = warnings.joinToString("\n\n")
+            if (failed.isNotEmpty()) restoreFailures = failed
             result = when {
-                restoredCount == 0 && daybookText == null && failed.isEmpty() ->
+                restoredCount == 0 && skippedCount == 0 && daybookText == null && failed.isEmpty() ->
                     "Everything in ${container.nextcloud.config.value.folder}/ is already on this device."
                 else -> buildString {
                     if (restoredCount > 0) {
                         append("Restored $restoredCount recording${if (restoredCount == 1) "" else "s"}")
+                        if (replacedCount > 0) {
+                            append(" (${replacedCount} local file${if (replacedCount == 1) "" else "s"} replaced)")
+                        }
+                    }
+                    if (skippedCount > 0) {
+                        if (isNotEmpty()) append("; ")
+                        append("$skippedCount skipped because this device is newer")
                     }
                     if (daybookText != null) {
                         if (isNotEmpty()) append(" and ")
@@ -778,6 +823,17 @@ fun NextcloudScreen(
                 }
             }
         }
+    }
+
+    if (warningMessage != null) {
+        AlertDialog(
+            onDismissRequest = { warningMessage = null },
+            title = { Text("Sync warning") },
+            text = { Text(warningMessage.orEmpty()) },
+            confirmButton = {
+                TextButton(onClick = { warningMessage = null }) { Text("OK") }
+            }
+        )
     }
 }
 

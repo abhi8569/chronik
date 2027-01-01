@@ -24,7 +24,11 @@ class LibraryRepository(private val context: Context) {
     private val _recordings = MutableStateFlow(
         run {
             val initial = store.read()
-            val migrated = initial.map(::normalizeTaskIds)
+            val migrated = initial.map { recording ->
+                val normalized = normalizeTaskIds(recording)
+                if (normalized.updatedAt > 0L) normalized
+                else normalized.copy(updatedAt = deriveUpdatedAt(normalized))
+            }
             if (migrated != initial) store.write(migrated)
             migrated.sortedByDescending { it.createdAt }
         }
@@ -62,7 +66,10 @@ class LibraryRepository(private val context: Context) {
 
     suspend fun add(recording: Recording) {
         mutex.withLock {
-            val next = (_recordings.value.filterNot { it.id == recording.id } + normalizeTaskIds(recording))
+            val normalized = normalizeTaskIds(recording).let {
+                if (it.updatedAt > 0L) it else it.copy(updatedAt = deriveUpdatedAt(it))
+            }
+            val next = (_recordings.value.filterNot { it.id == normalized.id } + normalized)
                 .sortedByDescending { it.createdAt }
             store.write(next)
             _recordings.value = next
@@ -74,7 +81,18 @@ class LibraryRepository(private val context: Context) {
             var updated: Recording? = null
             val next = _recordings.value.map { current ->
                 if (current.id == id) {
-                    normalizeTaskIds(transform(current)).also { updated = it }
+                    val candidate = normalizeTaskIds(transform(current))
+                    val contentChanged = candidate.copy(
+                        backedUpAt = current.backedUpAt,
+                        nextcloudPath = current.nextcloudPath,
+                        updatedAt = current.updatedAt
+                    ) != current
+                    val stamped = when {
+                        candidate.updatedAt != current.updatedAt -> candidate
+                        contentChanged -> candidate.copy(updatedAt = System.currentTimeMillis())
+                        else -> candidate
+                    }
+                    stamped.also { updated = it }
                 } else {
                     current
                 }
@@ -82,6 +100,21 @@ class LibraryRepository(private val context: Context) {
             store.write(next)
             _recordings.value = next
             updated
+        }
+    }
+
+    /** Legacy recordings predate updatedAt; use the newest known content timestamp. */
+    private fun deriveUpdatedAt(recording: Recording): Long {
+        val contentStamp = maxOf(
+            recording.createdAt,
+            recording.transcriptVersions.maxOfOrNull { it.createdAt } ?: 0L,
+            recording.summaryVersions.maxOfOrNull { it.createdAt } ?: 0L,
+            recording.chat.maxOfOrNull { it.createdAt } ?: 0L
+        )
+        return if (recording.backedUpAt == null) {
+            maxOf(contentStamp, System.currentTimeMillis())
+        } else {
+            maxOf(contentStamp, recording.backedUpAt)
         }
     }
 

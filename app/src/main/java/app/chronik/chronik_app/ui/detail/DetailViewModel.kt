@@ -49,6 +49,9 @@ class DetailViewModel(
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
+    private val _warning = MutableStateFlow<String?>(null)
+    val warning: StateFlow<String?> = _warning.asStateFlow()
+
     private fun photoInputs(recording: Recording): List<PhotoInput> =
         recording.photos.map { photo ->
             PhotoInput(photo, container.library.photoFile(recording, photo))
@@ -60,6 +63,10 @@ class DetailViewModel(
 
     fun clearNotice() {
         _notice.value = null
+    }
+
+    fun clearWarning() {
+        _warning.value = null
     }
 
     init {
@@ -309,8 +316,24 @@ class DetailViewModel(
             _error.value = null
             _notice.value = null
             try {
-                val path = container.nextcloud.backup(current)
-                _notice.value = "Backed up to $path"
+                val result = container.nextcloud.backup(current)
+                if (result.remoteNewer || result.warnings.isNotEmpty()) {
+                    _warning.value = buildString {
+                        result.warnings.forEach { appendLine(it) }
+                        if (result.overwrittenRemoteFiles.isNotEmpty()) {
+                            append("Replaced remote files: ")
+                            append(result.overwrittenRemoteFiles.take(8).joinToString(", "))
+                            if (result.overwrittenRemoteFiles.size > 8) append(" and more")
+                        }
+                    }.trim()
+                    _notice.value = if (result.remoteNewer) "Nothing was uploaded." else null
+                } else {
+                    _notice.value = if (result.upToDate) {
+                        "Already up to date — no files uploaded."
+                    } else {
+                        "Backed up to ${result.remotePath} · ${result.uploadedFiles} file${if (result.uploadedFiles == 1) "" else "s"} uploaded."
+                    }
+                }
             } catch (e: Exception) {
                 _error.value = e.message ?: "Nextcloud backup failed."
             } finally {

@@ -129,6 +129,8 @@ data class Recording(
     val chat: List<ChatMessage> = emptyList(),
     val nextcloudPath: String? = null,
     val backedUpAt: Long? = null,
+    /** Last local content change; used for multi-device sync conflict checks. */
+    val updatedAt: Long = 0L,
     val error: String? = null
 ) {
     val speakerCount: Int

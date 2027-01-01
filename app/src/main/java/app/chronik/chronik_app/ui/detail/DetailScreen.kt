@@ -149,6 +149,7 @@ fun DetailScreen(
     val busy by vm.busy.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
     val notice by vm.notice.collectAsStateWithLifecycle()
+    val warning by vm.warning.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     BackHandler { onBack() }
@@ -192,6 +193,17 @@ fun DetailScreen(
         onBack = onBack,
         snackbarHostState = snackbarHostState
     )
+
+    if (warning != null) {
+        AlertDialog(
+            onDismissRequest = { vm.clearWarning() },
+            title = { Text("Backup warning") },
+            text = { Text(warning.orEmpty()) },
+            confirmButton = {
+                TextButton(onClick = { vm.clearWarning() }) { Text("OK") }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

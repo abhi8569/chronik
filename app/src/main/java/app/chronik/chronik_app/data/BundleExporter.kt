@@ -163,6 +163,7 @@ class BundleExporter(
                         "id" to recording.id,
                         "title" to recording.title,
                         "createdAt" to recording.createdAt,
+                        "updatedAt" to recording.updatedAt,
                         "durationMs" to recording.durationMs,
                         "audio" to recording.audioFile,
                         "recipeId" to recording.recipeId,
@@ -221,6 +222,7 @@ class BundleExporter(
             "app" to "Chronik",
             "version" to BuildConfig.VERSION_NAME,
             "generated_at" to System.currentTimeMillis(),
+            "updated_at" to recording.updatedAt,
             "recording_id" to recording.id,
             "title" to recording.title,
             "files" to files

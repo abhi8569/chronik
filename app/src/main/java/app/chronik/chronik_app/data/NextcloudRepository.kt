@@ -56,6 +56,41 @@ data class RemoteRecording(
     val alreadyOnDevice: Boolean
 )
 
+data class BackupResult(
+    val remotePath: String,
+    val uploadedFiles: Int = 0,
+    val overwrittenRemoteFiles: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val upToDate: Boolean = false,
+    val remoteNewer: Boolean = false
+)
+
+data class RestoreResult(
+    val recording: Recording,
+    val replacedLocalFiles: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val skipped: Boolean = false
+)
+
+data class DaybookBackupOutcome(
+    val uploaded: Boolean = false,
+    val upToDate: Boolean = false,
+    val mergedRemoteItems: Int = 0,
+    val warnings: List<String> = emptyList()
+)
+
+data class BackupAllResult(
+    val failures: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val filesUploaded: Int = 0,
+    val recordingsUploaded: Int = 0,
+    val recordingsUpToDate: Int = 0,
+    val recordingsSkippedRemoteNewer: Int = 0,
+    val daybookUploaded: Boolean = false,
+    val daybookUpToDate: Boolean = false,
+    val daybookSkipped: Boolean = false
+)
+
 private data class DavEntry(
     val href: String,
     val name: String,
@@ -68,6 +103,7 @@ private data class DavSession(
     val id: String = "",
     val title: String = "",
     val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
     val durationMs: Long = 0L,
     val recipeId: String = "meeting",
     val transcriptVersion: Int = 0,
@@ -226,24 +262,36 @@ class NextcloudRepository(
         _config.value = next
     }
 
-    suspend fun backup(recording: Recording): String = withContext(Dispatchers.IO) {
+    suspend fun backup(recording: Recording): BackupResult = withContext(Dispatchers.IO) {
         val current = requireConnected()
         val password = requirePassword()
         val stagingRoot = File(context.cacheDir, "nextcloud-staging")
         val bundle = exporter.exportFolder(recording, stagingRoot)
         try {
             val baseSegments = current.folder.split('/').filter { it.isNotBlank() }
-            val ensured = mutableSetOf<String>()
-            ensureCollections(current, password, baseSegments, ensured)
-            ensureCollections(current, password, baseSegments + recording.folderName, ensured)
             val remotePrefix = baseSegments + recording.folderName
+            val remotePath = remotePrefix.joinToString("/")
             val remoteManifest = try {
                 fetchText(current, password, remotePrefix + "manifest.json")
             } catch (error: NextcloudException) {
                 if (error.statusCode == 404) null else throw error
             }
-            val localHashes = manifestHashes(File(bundle, "manifest.json").takeIf { it.exists() }?.readText())
             val remoteHashes = manifestHashes(remoteManifest)
+            val remoteUpdatedAt = manifestUpdatedAt(remoteManifest)
+            if (remoteManifest != null && remoteUpdatedAt > recording.updatedAt + SYNC_TOLERANCE_MS) {
+                // This device holds an older copy than Nextcloud. Do not overwrite it.
+                return@withContext BackupResult(
+                    remotePath = remotePath,
+                    upToDate = false,
+                    remoteNewer = true,
+                    warnings = listOf(
+                        "Nextcloud has a newer version of this recording. Nothing was uploaded. " +
+                            "Restore from Nextcloud first, or keep this device's copy as a separate bundle."
+                    )
+                )
+            }
+
+            val localHashes = manifestHashes(File(bundle, "manifest.json").takeIf { it.exists() }?.readText())
             val upload = bundle.walkTopDown()
                 .filter { it.isFile && it.name != "manifest.json" }
                 .filter { file ->
@@ -251,52 +299,69 @@ class NextcloudRepository(
                     remoteHashes[relative] != localHashes[relative]
                 }
                 .toList()
-            if (upload.isNotEmpty()) {
-                // Only create the folders that changed files actually need. A second
-                // backup of an unchanged library therefore transfers no recording files.
-                upload.map { it.relativeTo(bundle).path.replace('\\', '/') }
-                    .map { it.substringBeforeLast('/', "") }
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                    .forEach { directory ->
-                        ensureCollections(
-                            current,
-                            password,
-                            remotePrefix + directory.split('/'),
-                            ensured
-                        )
-                    }
-                val gate = Semaphore(4)
-                coroutineScope {
-                    upload.map { file ->
-                        async(Dispatchers.IO) {
-                            gate.withPermit {
-                                val relative = file.relativeTo(bundle).path.replace('\\', '/')
-                                putFile(
-                                    current,
-                                    password,
-                                    remotePrefix + relative.split('/'),
-                                    file
-                                )
-                            }
-                        }
-                    }.awaitAll()
+            if (upload.isEmpty() && remoteManifest != null) {
+                library.update(recording.id) {
+                    it.copy(nextcloudPath = remotePath, backedUpAt = System.currentTimeMillis())
                 }
-                // Upload the manifest last so an interrupted backup never describes
-                // files that were not uploaded yet.
-                val manifestFile = File(bundle, "manifest.json")
-                if (manifestFile.exists()) {
-                    putFile(current, password, remotePrefix + "manifest.json", manifestFile)
-                }
+                return@withContext BackupResult(remotePath = remotePath, upToDate = true)
             }
-            val remotePath = remotePrefix.joinToString("/")
+
+            val relativePaths = upload.map { it.relativeTo(bundle).path.replace('\\', '/') }
+            val overwritten = relativePaths.filter { it in remoteHashes }
+            val ensured = mutableSetOf<String>()
+            if (remoteManifest == null) {
+                ensureCollections(current, password, baseSegments, ensured)
+                ensureCollections(current, password, remotePrefix, ensured)
+            }
+            // Only create folders that changed files actually need.
+            relativePaths
+                .map { it.substringBeforeLast('/', "") }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .forEach { directory ->
+                    ensureCollections(
+                        current,
+                        password,
+                        remotePrefix + directory.split('/'),
+                        ensured
+                    )
+                }
+            val gate = Semaphore(4)
+            coroutineScope {
+                upload.map { file ->
+                    async(Dispatchers.IO) {
+                        gate.withPermit {
+                            val relative = file.relativeTo(bundle).path.replace('\\', '/')
+                            putFile(
+                                current,
+                                password,
+                                remotePrefix + relative.split('/'),
+                                file
+                            )
+                        }
+                    }
+                }.awaitAll()
+            }
+            // Upload the manifest last so an interrupted backup never describes
+            // files that were not uploaded yet.
+            val manifestFile = File(bundle, "manifest.json")
+            if (manifestFile.exists()) {
+                putFile(current, password, remotePrefix + "manifest.json", manifestFile)
+            }
             library.update(recording.id) {
                 it.copy(
                     nextcloudPath = remotePath,
                     backedUpAt = System.currentTimeMillis()
                 )
             }
-            remotePath
+            BackupResult(
+                remotePath = remotePath,
+                uploadedFiles = upload.size,
+                overwrittenRemoteFiles = overwritten,
+                warnings = if (overwritten.isNotEmpty()) {
+                    listOf("Replaced ${overwritten.size} existing Nextcloud file${if (overwritten.size == 1) "" else "s"} with this device's newer version.")
+                } else emptyList()
+            )
         } catch (error: NextcloudException) {
             throw error
         } catch (error: IOException) {
@@ -306,19 +371,68 @@ class NextcloudRepository(
         }
     }
 
-    /** Upload the Daybook JSON at the root of the configured backup folder. */
-    suspend fun backupDaybook(): Boolean = withContext(Dispatchers.IO) {
-        if (!daybook.hasData()) return@withContext false
+    /**
+     * Upload the Daybook JSON at the root of the configured backup folder.
+     * If a remote Daybook exists it is merged into local first, so a device with
+     * old data can never replace newer remote recaps or chats.
+     */
+    suspend fun backupDaybook(): DaybookBackupOutcome = withContext(Dispatchers.IO) {
+        if (!daybook.hasData()) return@withContext DaybookBackupOutcome()
         val current = requireConnected()
         val password = requirePassword()
         val baseSegments = current.folder.split('/').filter { it.isNotBlank() }
         val staging = File(context.cacheDir, "nextcloud-daybook.json")
         try {
-            val json = daybook.backupJson()
+            val remoteJson = try {
+                fetchText(current, password, baseSegments + DAYBOOK_FILE)
+            } catch (error: NextcloudException) {
+                if (error.statusCode == 404) null else throw error
+            }
+            var mergedRemoteItems = 0
+            if (remoteJson != null) {
+                mergedRemoteItems = try {
+                    daybook.restoreBackupJson(remoteJson).total
+                } catch (error: IllegalArgumentException) {
+                    return@withContext DaybookBackupOutcome(
+                        warnings = listOf(
+                            "The remote Daybook backup could not be read; it was left untouched. Nothing was uploaded."
+                        )
+                    )
+                }
+            }
+            val (json, changed) = try {
+                daybook.backupJsonIfChanged(remoteJson)
+            } catch (error: IllegalArgumentException) {
+                return@withContext DaybookBackupOutcome(
+                    warnings = listOf(
+                        "The remote Daybook backup could not be read; it was left untouched. Nothing was uploaded."
+                    )
+                )
+            }
+            val warnings = buildList {
+                if (mergedRemoteItems > 0) {
+                    add("Merged $mergedRemoteItems newer Daybook item${if (mergedRemoteItems == 1) "" else "s"} from Nextcloud into this device before uploading.")
+                }
+                if (remoteJson != null && changed) {
+                    add("The remote Daybook was replaced with the merged copy; newer local recaps and chats take precedence.")
+                }
+            }
+            if (!changed) {
+                return@withContext DaybookBackupOutcome(
+                    uploaded = false,
+                    upToDate = true,
+                    mergedRemoteItems = mergedRemoteItems,
+                    warnings = warnings
+                )
+            }
             staging.writeText(json)
             ensureCollections(current, password, baseSegments, mutableSetOf())
             putFile(current, password, baseSegments + DAYBOOK_FILE, staging)
-            true
+            DaybookBackupOutcome(
+                uploaded = true,
+                mergedRemoteItems = mergedRemoteItems,
+                warnings = warnings
+            )
         } catch (error: NextcloudException) {
             throw error
         } catch (error: IOException) {
@@ -357,15 +471,32 @@ class NextcloudRepository(
     suspend fun backupAll(
         recordings: List<Recording>,
         onProgress: (done: Int, total: Int, title: String) -> Unit
-    ): List<String> = withContext(Dispatchers.IO) {
+    ): BackupAllResult = withContext(Dispatchers.IO) {
         requireConnected()
         val failures = mutableListOf<String>()
+        val warnings = mutableListOf<String>()
+        var filesUploaded = 0
+        var recordingsUploaded = 0
+        var recordingsUpToDate = 0
+        var recordingsSkippedRemoteNewer = 0
+        var daybookUploaded = false
+        var daybookUpToDate = false
+        var daybookSkipped = false
         val includesDaybook = daybook.hasData()
         val total = recordings.size + if (includesDaybook) 1 else 0
         recordings.forEachIndexed { index, recording ->
             onProgress(index, total, recording.title)
             try {
-                backup(recording)
+                val result = backup(recording)
+                if (result.remoteNewer) {
+                    recordingsSkippedRemoteNewer++
+                } else if (result.upToDate) {
+                    recordingsUpToDate++
+                } else {
+                    recordingsUploaded++
+                    filesUploaded += result.uploadedFiles
+                }
+                result.warnings.forEach { warnings += "${recording.title}: $it" }
             } catch (error: Exception) {
                 failures += "${recording.title}: ${error.message ?: "Backup failed"}"
             }
@@ -373,13 +504,27 @@ class NextcloudRepository(
         if (includesDaybook) {
             onProgress(recordings.size, total, "Daybook recaps")
             try {
-                backupDaybook()
+                val outcome = backupDaybook()
+                if (outcome.uploaded) daybookUploaded = true
+                else if (outcome.upToDate) daybookUpToDate = true
+                else daybookSkipped = true
+                outcome.warnings.forEach { warnings += "Daybook: $it" }
             } catch (error: Exception) {
                 failures += "Daybook recaps: ${error.message ?: "Backup failed"}"
             }
         }
         onProgress(total, total, "Done")
-        failures
+        BackupAllResult(
+            failures = failures,
+            warnings = warnings,
+            filesUploaded = filesUploaded,
+            recordingsUploaded = recordingsUploaded,
+            recordingsUpToDate = recordingsUpToDate,
+            recordingsSkippedRemoteNewer = recordingsSkippedRemoteNewer,
+            daybookUploaded = daybookUploaded,
+            daybookUpToDate = daybookUpToDate,
+            daybookSkipped = daybookSkipped
+        )
     }
 
     suspend fun listRemoteRecordings(): List<RemoteRecording> = withContext(Dispatchers.IO) {
@@ -424,7 +569,7 @@ class NextcloudRepository(
     suspend fun restoreRemoteRecording(
         remoteFolderName: String,
         onProgress: (String) -> Unit
-    ): Recording = withContext(Dispatchers.IO) {
+    ): RestoreResult = withContext(Dispatchers.IO) {
         val current = requireConnected()
         val password = requirePassword()
         val baseSegments = current.folder.split('/').filter { it.isNotBlank() }
@@ -436,9 +581,33 @@ class NextcloudRepository(
         }
         val remoteHashes = manifestHashes(remoteManifest)
         val session = fetchDavSession(current, password, remoteSegments)
+        val remoteUpdatedAt = maxOf(manifestUpdatedAt(remoteManifest), session?.updatedAt ?: 0L)
         val existing = library.recordings.value.firstOrNull { local ->
             local.folderName == remoteFolderName ||
                 (session?.id?.isNotBlank() == true && local.id == session.id)
+        }
+        if (existing != null) {
+            val localTarget = library.recordingDir(existing.folderName)
+            val sameRevisionConflict = remoteUpdatedAt > 0L &&
+                existing.updatedAt > 0L &&
+                kotlin.math.abs(existing.updatedAt - remoteUpdatedAt) <= SYNC_TOLERANCE_MS &&
+                remoteHashes.any { (relative, hash) ->
+                    val local = File(localTarget, relative)
+                    local.exists() && !sha256(local).equals(hash, ignoreCase = true)
+                }
+            if (remoteUpdatedAt == 0L || existing.updatedAt > remoteUpdatedAt + SYNC_TOLERANCE_MS || sameRevisionConflict) {
+                return@withContext RestoreResult(
+                    recording = existing,
+                    skipped = true,
+                    warnings = listOf(
+                        if (remoteUpdatedAt == 0L) {
+                            "Nextcloud has no revision timestamp for this recording; the local copy was left untouched to avoid replacing newer data."
+                        } else {
+                            "This device's copy is newer than Nextcloud; restore was skipped to avoid replacing local changes. Back up this device instead."
+                        }
+                    )
+                )
+            }
         }
         val staging: File?
         val target: File
@@ -466,7 +635,7 @@ class NextcloudRepository(
         }
         try {
             val downloadRoot = staging ?: target
-            downloadFolder(
+            val replaced = downloadFolder(
                 current,
                 password,
                 remoteSegments,
@@ -494,11 +663,18 @@ class NextcloudRepository(
                 },
                 nextcloudPath = remoteSegments.joinToString("/"),
                 backedUpAt = System.currentTimeMillis(),
+                updatedAt = if (imported.updatedAt > 0L) imported.updatedAt else remoteUpdatedAt,
                 status = RecordingStatus.READY,
                 error = null
             )
             library.add(finalRecording)
-            finalRecording
+            RestoreResult(
+                recording = finalRecording,
+                replacedLocalFiles = replaced,
+                warnings = if (replaced.isNotEmpty()) {
+                    listOf("Replaced ${replaced.size} existing local file${if (replaced.size == 1) "" else "s"} with the Nextcloud version.")
+                } else emptyList()
+            )
         } catch (error: NextcloudException) {
             throw error
         } catch (error: IOException) {
@@ -531,6 +707,7 @@ class NextcloudRepository(
             id = obj.text("id").orEmpty(),
             title = obj.text("title").orEmpty(),
             createdAt = obj.long("createdAt", "created_at", "startedAt", "started_at") ?: 0L,
+            updatedAt = obj.long("updatedAt", "updated_at") ?: 0L,
             durationMs = obj.long("durationMs", "duration_ms") ?: 0L,
             recipeId = obj.text("recipeId", "recipe_id") ?: "meeting",
             transcriptVersion = obj.int("transcriptVersion", "transcript_version") ?: 0,
@@ -634,7 +811,7 @@ class NextcloudRepository(
         targetDir: File,
         onProgress: (String) -> Unit,
         remoteHashes: Map<String, String> = emptyMap()
-    ) {
+    ): List<String> {
         val files = mutableListOf<RemoteFile>()
         collectRemoteFiles(current, password, segments, "", 0, files)
         val changed = files.filter { remote ->
@@ -643,7 +820,11 @@ class NextcloudRepository(
         }
         if (changed.isEmpty()) {
             onProgress("Already up to date")
-            return
+            return emptyList()
+        }
+        val replaced = changed.map { it.relative }.filter { relative ->
+            val local = File(targetDir, relative)
+            local.exists() && local.length() > 0L
         }
         changed.forEach { File(targetDir, it.relative).parentFile?.mkdirs() }
         onProgress("Downloading ${changed.size} file${if (changed.size == 1) "" else "s"}")
@@ -662,6 +843,7 @@ class NextcloudRepository(
                 }
             }.awaitAll()
         }
+        return replaced
     }
 
     private suspend fun collectRemoteFiles(
@@ -708,6 +890,14 @@ class NextcloudRepository(
                 if (path.isNotBlank() && hash.isNotBlank()) put(path, hash)
             }
         }
+    }
+
+    private fun manifestUpdatedAt(json: String?): Long {
+        if (json.isNullOrBlank()) return 0L
+        val root = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull() ?: return 0L
+        return root.long("updated_at", "updatedAt")
+            ?: root.long("generated_at", "generatedAt")
+            ?: 0L
     }
 
     private fun sha256(file: File): String {
@@ -888,6 +1078,10 @@ class NextcloudRepository(
             chat = chat,
             nextcloudPath = remotePath,
             backedUpAt = System.currentTimeMillis(),
+            updatedAt = maxOf(
+                session.updatedAt,
+                File(root, "manifest.json").takeIf { it.exists() }?.readText()?.let { manifestUpdatedAt(it) } ?: 0L
+            ),
             error = null
         )
     }
@@ -1216,6 +1410,7 @@ class NextcloudRepository(
 
     companion object {
         private const val DAYBOOK_FILE = "daybook.json"
+        private const val SYNC_TOLERANCE_MS = 2_000L
         private const val SECRET_KEY = "nextcloud.password"
         private const val USER_AGENT = "Chronik/2.0 (Android)"
         private val XML_MEDIA = "application/xml; charset=utf-8".toMediaType()

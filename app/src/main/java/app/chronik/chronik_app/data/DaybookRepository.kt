@@ -27,6 +27,27 @@ data class DaybookRestoreResult(
     val total: Int get() = dayRecaps + weekRecaps + dayChats + weekChats
 }
 
+private val daybookGson = Gson()
+
+internal fun parseDaybookBackup(json: String): DaybookBackup {
+    val backup = try {
+        daybookGson.fromJson(json, DaybookBackup::class.java)
+    } catch (error: Exception) {
+        throw IllegalArgumentException("The Daybook backup is not valid JSON.")
+    } ?: throw IllegalArgumentException("The Daybook backup is empty.")
+    val format: String? = backup.format
+    if (format == null || !format.startsWith("chronik.daybook/")) {
+        throw IllegalArgumentException("This is not a Chronik Daybook backup.")
+    }
+    return backup
+}
+
+internal fun sameDaybookContent(left: DaybookBackup, right: DaybookBackup): Boolean =
+    left.dayRecaps == right.dayRecaps &&
+        left.weekRecaps == right.weekRecaps &&
+        left.dayChats == right.dayChats &&
+        left.weekChats == right.weekChats
+
 /**
  * Pure merge used by restore: newer recaps win per date/week; chats are unioned
  * by message id so restoring never deletes local turns.
@@ -173,17 +194,29 @@ class DaybookRepository(context: Context) {
             weekChatStore.read().any { it.value.isNotEmpty() }
     }
 
+    private fun snapshotLocked(): DaybookBackup = DaybookBackup(
+        format = BACKUP_FORMAT,
+        savedAt = System.currentTimeMillis(),
+        dayRecaps = dayRecapStore.read(),
+        weekRecaps = weekRecapStore.read(),
+        dayChats = dayChatStore.read().filterValues { it.isNotEmpty() },
+        weekChats = weekChatStore.read().filterValues { it.isNotEmpty() }
+    )
+
     /** Complete Daybook payload for Nextcloud backup. Recaps and chats only; no keys or secrets. */
     suspend fun backupJson(): String = mutex.withLock {
-        val backup = DaybookBackup(
-            format = BACKUP_FORMAT,
-            savedAt = System.currentTimeMillis(),
-            dayRecaps = dayRecapStore.read(),
-            weekRecaps = weekRecapStore.read(),
-            dayChats = dayChatStore.read().filterValues { it.isNotEmpty() },
-            weekChats = weekChatStore.read().filterValues { it.isNotEmpty() }
-        )
-        gson.toJson(backup)
+        gson.toJson(snapshotLocked())
+    }
+
+    /**
+     * Returns the payload to upload and whether its content differs from remote.
+     * savedAt is deliberately ignored so an unchanged Daybook causes no upload.
+     */
+    suspend fun backupJsonIfChanged(remoteJson: String?): Pair<String, Boolean> = mutex.withLock {
+        val local = snapshotLocked()
+        val remote = remoteJson?.let { parseDaybookBackup(it) }
+        val changed = remote == null || !sameDaybookContent(local, remote)
+        gson.toJson(local) to changed
     }
 
     /**
@@ -192,15 +225,7 @@ class DaybookRepository(context: Context) {
      * phone with existing recaps never deletes local conversations.
      */
     suspend fun restoreBackupJson(json: String): DaybookRestoreResult = mutex.withLock {
-        val backup = try {
-            gson.fromJson(json, DaybookBackup::class.java)
-        } catch (error: Exception) {
-            throw IllegalArgumentException("The Daybook backup is not valid JSON.")
-        } ?: throw IllegalArgumentException("The Daybook backup is empty.")
-        if (!backup.format.startsWith("chronik.daybook/")) {
-            throw IllegalArgumentException("This is not a Chronik Daybook backup.")
-        }
-
+        val backup = parseDaybookBackup(json)
         val merged = mergeDaybookBackup(
             localDayRecaps = dayRecapStore.read(),
             localWeekRecaps = weekRecapStore.read(),
