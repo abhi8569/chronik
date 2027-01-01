@@ -50,5 +50,5 @@ class AppContainer(context: android.content.Context) {
     val aiService = AiService(context, providers, secrets)
     val transcriptions = TranscriptionManager(library, providers, aiService, preferences)
     val exporter = BundleExporter(context, library)
-    val nextcloud = NextcloudRepository(context, secrets, exporter, library)
+    val nextcloud = NextcloudRepository(context, secrets, exporter, library, daybook)
 }

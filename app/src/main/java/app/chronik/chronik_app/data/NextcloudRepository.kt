@@ -86,6 +86,7 @@ class NextcloudRepository(
     private val secrets: SecretStore,
     private val exporter: BundleExporter,
     private val library: LibraryRepository,
+    private val daybook: DaybookRepository,
     private val client: OkHttpClient = defaultClient()
 ) {
     private val gson = Gson()
@@ -305,21 +306,79 @@ class NextcloudRepository(
         }
     }
 
+    /** Upload the Daybook JSON at the root of the configured backup folder. */
+    suspend fun backupDaybook(): Boolean = withContext(Dispatchers.IO) {
+        if (!daybook.hasData()) return@withContext false
+        val current = requireConnected()
+        val password = requirePassword()
+        val baseSegments = current.folder.split('/').filter { it.isNotBlank() }
+        val staging = File(context.cacheDir, "nextcloud-daybook.json")
+        try {
+            val json = daybook.backupJson()
+            staging.writeText(json)
+            ensureCollections(current, password, baseSegments, mutableSetOf())
+            putFile(current, password, baseSegments + DAYBOOK_FILE, staging)
+            true
+        } catch (error: NextcloudException) {
+            throw error
+        } catch (error: IOException) {
+            throw NextcloudException(networkMessage(error))
+        } finally {
+            staging.delete()
+        }
+    }
+
+    /**
+     * Download and merge the Daybook backup from Nextcloud. Returns null when
+     * the folder has no Daybook backup yet.
+     */
+    suspend fun restoreDaybook(): DaybookRestoreResult? = withContext(Dispatchers.IO) {
+        val current = requireConnected()
+        val password = requirePassword()
+        val baseSegments = current.folder.split('/').filter { it.isNotBlank() }
+        try {
+            val json = try {
+                fetchText(current, password, baseSegments + DAYBOOK_FILE)
+            } catch (error: NextcloudException) {
+                if (error.statusCode == 404) return@withContext null else throw error
+            }
+            try {
+                daybook.restoreBackupJson(json)
+            } catch (error: IllegalArgumentException) {
+                throw NextcloudException(error.message ?: "The Daybook backup could not be restored.")
+            }
+        } catch (error: NextcloudException) {
+            throw error
+        } catch (error: IOException) {
+            throw NextcloudException(networkMessage(error))
+        }
+    }
+
     suspend fun backupAll(
         recordings: List<Recording>,
         onProgress: (done: Int, total: Int, title: String) -> Unit
     ): List<String> = withContext(Dispatchers.IO) {
         requireConnected()
         val failures = mutableListOf<String>()
+        val includesDaybook = daybook.hasData()
+        val total = recordings.size + if (includesDaybook) 1 else 0
         recordings.forEachIndexed { index, recording ->
-            onProgress(index, recordings.size, recording.title)
+            onProgress(index, total, recording.title)
             try {
                 backup(recording)
             } catch (error: Exception) {
                 failures += "${recording.title}: ${error.message ?: "Backup failed"}"
             }
         }
-        onProgress(recordings.size, recordings.size, "Done")
+        if (includesDaybook) {
+            onProgress(recordings.size, total, "Daybook recaps")
+            try {
+                backupDaybook()
+            } catch (error: Exception) {
+                failures += "Daybook recaps: ${error.message ?: "Backup failed"}"
+            }
+        }
+        onProgress(total, total, "Done")
         failures
     }
 
@@ -1156,6 +1215,7 @@ class NextcloudRepository(
     }
 
     companion object {
+        private const val DAYBOOK_FILE = "daybook.json"
         private const val SECRET_KEY = "nextcloud.password"
         private const val USER_AGENT = "Chronik/2.0 (Android)"
         private val XML_MEDIA = "application/xml; charset=utf-8".toMediaType()

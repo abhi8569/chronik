@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.chronik.chronik_app.AppContainer
+import app.chronik.chronik_app.data.DaybookRestoreResult
 import app.chronik.chronik_app.data.NextcloudConfig
 import app.chronik.chronik_app.data.NextcloudLoginFlow
 import app.chronik.chronik_app.data.Recording
@@ -160,10 +161,6 @@ fun NextcloudScreen(
     }
 
     fun backupAll() {
-        if (recordings.isEmpty()) {
-            result = "There are no recordings to back up yet."
-            return
-        }
         error = null
         result = null
         failures = emptyList()
@@ -171,6 +168,13 @@ fun NextcloudScreen(
         progressFraction = 0f
         progress = "Starting backup…"
         scope.launch {
+            val hasDaybook = container.daybook.hasData()
+            if (recordings.isEmpty() && !hasDaybook) {
+                result = "There is nothing to back up yet."
+                backingUp = false
+                progress = ""
+                return@launch
+            }
             try {
                 val failed = container.nextcloud.backupAll(recordings) { done, total, title ->
                     progressFraction = if (total == 0) 1f else done.toFloat() / total
@@ -178,14 +182,49 @@ fun NextcloudScreen(
                 }
                 failures = failed
                 if (failed.isEmpty()) {
-                    result = "Backed up ${recordings.size} recording${if (recordings.size == 1) "" else "s"} to ${config.folder}/."
+                    result = buildString {
+                        if (recordings.isNotEmpty()) {
+                            append("Backed up ${recordings.size} recording${if (recordings.size == 1) "" else "s"}")
+                        }
+                        if (hasDaybook) {
+                            if (isNotEmpty()) append(" and ")
+                            append("Daybook recaps")
+                        }
+                        append(" to ${config.folder}/.")
+                    }
                 } else {
-                    error = "${failed.size} recording${if (failed.size == 1) "" else "s"} failed to back up."
+                    error = "Backup finished with ${failed.size} failure${if (failed.size == 1) "" else "s"}."
                 }
             } catch (e: Exception) {
                 error = e.message ?: "Nextcloud backup failed."
             } finally {
                 backingUp = false
+                progress = ""
+            }
+        }
+    }
+
+    fun restoreDaybookOnly() {
+        if (restoring || backingUp) return
+        error = null
+        result = null
+        restoreFailures = emptyList()
+        restoring = true
+        progressFraction = 0f
+        progress = "Checking Daybook backup…"
+        scope.launch {
+            try {
+                val restored = container.nextcloud.restoreDaybook()
+                progressFraction = 1f
+                result = when {
+                    restored == null -> "No Daybook backup found in ${container.nextcloud.config.value.folder}/."
+                    restored.total == 0 -> "Daybook is already up to date."
+                    else -> "Restored ${daybookSummary(restored)} from Nextcloud."
+                }
+            } catch (e: Exception) {
+                error = e.message ?: "Daybook restore failed."
+            } finally {
+                restoring = false
                 progress = ""
             }
         }
@@ -244,10 +283,6 @@ fun NextcloudScreen(
 
     fun restoreAll() {
         val pending = remoteRecordings.filter { !it.alreadyOnDevice }
-        if (pending.isEmpty()) {
-            result = "Everything in ${container.nextcloud.config.value.folder}/ is already on this device."
-            return
-        }
         if (restoring) return
         error = null
         result = null
@@ -259,7 +294,7 @@ fun NextcloudScreen(
             val failed = mutableListOf<String>()
             var restoredCount = 0
             pending.forEachIndexed { index, remote ->
-                progressFraction = index.toFloat() / pending.size
+                progressFraction = if (pending.isEmpty()) 0f else index.toFloat() / pending.size
                 progress = "Restoring ${index + 1} of ${pending.size} · ${remote.title}"
                 try {
                     container.nextcloud.restoreRemoteRecording(remote.folderName) { label ->
@@ -270,12 +305,30 @@ fun NextcloudScreen(
                     failed += "${remote.title}: ${e.message ?: "Restore failed"}"
                 }
             }
+            progress = "Restoring Daybook recaps…"
+            val daybookRestored = try {
+                container.nextcloud.restoreDaybook()
+            } catch (e: Exception) {
+                failed += "Daybook recaps: ${e.message ?: "Restore failed"}"
+                null
+            }
             restoreFailures = failed
             progressFraction = 1f
-            result = if (failed.isEmpty()) {
-                "Restored $restoredCount recording${if (restoredCount == 1) "" else "s"} from Nextcloud."
-            } else {
-                "Restored $restoredCount of ${pending.size}; ${failed.size} failed."
+            val daybookText = daybookRestored?.takeIf { it.total > 0 }?.let { daybookSummary(it) }
+            result = when {
+                restoredCount == 0 && daybookText == null && failed.isEmpty() ->
+                    "Everything in ${container.nextcloud.config.value.folder}/ is already on this device."
+                else -> buildString {
+                    if (restoredCount > 0) {
+                        append("Restored $restoredCount recording${if (restoredCount == 1) "" else "s"}")
+                    }
+                    if (daybookText != null) {
+                        if (isNotEmpty()) append(" and ")
+                        append(daybookText)
+                    }
+                    append(" from Nextcloud.")
+                    if (failed.isNotEmpty()) append(" ${failed.size} failed.")
+                }
             }
             remoteRecordings = runCatching { container.nextcloud.listRemoteRecordings() }
                 .getOrDefault(remoteRecordings)
@@ -384,7 +437,7 @@ fun NextcloudScreen(
                         Icon(Icons.Rounded.CloudUpload, contentDescription = null)
                     }
                     Spacer(Modifier.width(8.dp))
-                    Text(if (backingUp) "Backing up…" else "Back up all recordings")
+                    Text(if (backingUp) "Backing up…" else "Back up recordings & Daybook")
                 }
                 if (backingUp) {
                     LinearProgressIndicator(
@@ -418,6 +471,21 @@ fun NextcloudScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(if (remoteLoading) "Reading Nextcloud…" else "Load recordings from Nextcloud")
                 }
+                OutlinedButton(
+                    onClick = { restoreDaybookOnly() },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    enabled = !remoteLoading && !restoring && !backingUp
+                ) {
+                    Icon(Icons.Rounded.CloudDownload, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Restore day/week recaps")
+                }
+                Text(
+                    "Daybook recaps and their chat threads are saved in ${container.nextcloud.config.value.folder}/daybook.json. “Back up recordings & Daybook” includes them.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (remoteRecordings.isNotEmpty()) {
                     val pendingCount = remoteRecordings.count { !it.alreadyOnDevice }
                     Text(
@@ -711,6 +779,20 @@ fun NextcloudScreen(
             }
         }
     }
+}
+
+private fun daybookSummary(restored: DaybookRestoreResult): String {
+    val parts = buildList {
+        if (restored.dayRecaps > 0) {
+            add("${restored.dayRecaps} day recap${if (restored.dayRecaps == 1) "" else "s"}")
+        }
+        if (restored.weekRecaps > 0) {
+            add("${restored.weekRecaps} week recap${if (restored.weekRecaps == 1) "" else "s"}")
+        }
+        val chats = restored.dayChats + restored.weekChats
+        if (chats > 0) add("$chats Daybook chat${if (chats == 1) "" else "s"}")
+    }
+    return if (parts.isEmpty()) "Daybook recaps" else parts.joinToString(", ")
 }
 
 private fun openBrowser(context: Context, url: String) {

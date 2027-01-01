@@ -29,7 +29,7 @@ Personal AI note-taker for long recordings. Native Android (Kotlin + Jetpack Com
 - Backup dirty tracking: content changes clear the Backed up tick until the bundle is uploaded again.
 - Tasks tab with completion toggles; Recipes tab; Settings tab.
 - Export bundle (`chronik.bundle/2`): audio, transcript JSON/Markdown/SRT/VTT, speakers, timeline, tasks JSON/ICS, AI summary/recipe/provenance, offline `index.html`, and SHA-256 manifest.
-- Nextcloud: Login Flow v2 browser sign-in (works with SSO/2FA), manual app-password fallback, WebDAV folder upload for one or all recordings, **Restore from Nextcloud** (list remote bundles, restore one or all, incremental sync), connection test, folder setting, disconnect. Backup compares the bundle SHA-256 manifest with the remote manifest and uploads only changed files (in parallel); restore downloads only missing/changed files (in parallel) and can re-sync an existing recording.
+- Nextcloud: Login Flow v2 browser sign-in (works with SSO/2FA), manual app-password fallback, WebDAV folder upload for one or all recordings, **Restore from Nextcloud** (list remote bundles, restore one or all, incremental sync), connection test, folder setting, disconnect. Backup compares the bundle SHA-256 manifest with the remote manifest and uploads only changed files (in parallel); restore downloads only missing/changed files (in parallel) and can re-sync an existing recording. Day/week recaps and their chat threads are uploaded as `<folder>/daybook.json` by “Back up recordings & Daybook”; “Restore day/week recaps” merges them back by date (newer recaps win, chats combine without deleting local turns).
 - Settings: recording quality (Low / Standard / High), auto-transcribe after saving a recording, auto-title, auto day recap, auto week recap, and theme choice (System / White / Dark). The launch splash and system resources follow the selected theme; app icon and splash use the Chronik C + waveform mark (dark and light variants, with monochrome themed-icon support).
 
 ## Build
@@ -53,7 +53,7 @@ Tests:
 ./gradlew :app:lintDebug
 ```
 
-Current status: Kotlin compile and APK build pass; 7 unit tests pass; lint has 0 errors.
+Current status: Kotlin compile and APK build pass; 9 unit tests pass; lint has 0 errors.
 
 ## Nextcloud backup layout
 
@@ -80,6 +80,14 @@ Each recording uploads to:
 ```
 
 The same layout is used by local ZIP export. `manifest.json` lists every file with size and SHA-256.
+
+Daybook recaps and chats are stored once at the backup root:
+
+```
+<folder>/daybook.json   format chronik.daybook/1
+  dayRecaps / weekRecaps  keyed by date / week start
+  dayChats  / weekChats   keyed by date / week start
+```
 
 ## Technology
 
